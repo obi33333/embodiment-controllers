@@ -34,16 +34,6 @@ The key light casts no shadows. Shadow-map aliasing on the backdrops flickers wh
 
 The `overview` camera is for people. It is not registered with FEAGI.
 
-## Reward / feedback
-
-`mujoco_feagi_mappings.json` defines the environment-feedback preset **Keep pencil upright**. It signals pain when:
-- the pencil leans past 20° (measured from the `pencil` body's orientation, not from a sensor), or
-- the pencil touches the board.
-
-`reset_keyframe` is `home`, so episode resets put the pencil back in the cup at its 2° start tilt.
-
-For the Neurorobotics Studio Trainer's **Balance** task, use `pencil` as the pole body.
-
 ## Run
 
 With FEAGI running (see [../README.md](../README.md)), from `simulators/mujoco`:

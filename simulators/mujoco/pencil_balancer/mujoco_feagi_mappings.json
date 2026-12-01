@@ -27,32 +27,5 @@
   "vision_camera_overrides": [
     "cam_left",
     "cam_right"
-  ],
-  "reset_keyframe": "home",
-  "environment_feedback_presets": [
-    {
-      "id": "keep_pencil_upright",
-      "display_name": "Keep pencil upright",
-      "description": "Pain when the pencil leans past 20 degrees or touches the board.",
-      "rules": [
-        {
-          "id": "pencilTilt",
-          "enabled": true,
-          "display_name": "Pencil tilt",
-          "source": "imu_tilt",
-          "target_body": "pencil",
-          "tilt_limit_deg": 20.0,
-          "up_axis": "z"
-        },
-        {
-          "id": "pencilDown",
-          "enabled": true,
-          "display_name": "Pencil on board",
-          "source": "body_contact",
-          "target_body": "pencil",
-          "contact_body": "world"
-        }
-      ]
-    }
   ]
 }
