@@ -1,3 +1,5 @@
+> **Superseded.** This needs the retired `feagi_connector` library. Use [the MuJoCo controller](..) instead.
+
 # FEAGI MuJoCo Connector
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI version](https://badge.fury.io/py/feagi-connector-mujoco.svg)](https://badge.fury.io/py/feagi-connector-mujoco)

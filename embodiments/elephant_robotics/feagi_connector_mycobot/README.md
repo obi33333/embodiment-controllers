@@ -1,3 +1,5 @@
+> **Superseded.** This needs the retired `feagi_connector` library. Use [pure_python_mycobot](../pure_python_mycobot) instead.
+
 # Quick start using feagi_connector
 1) `git clone https://github.com/feagi/feagi.git`
 2) `cd feagi/docker`

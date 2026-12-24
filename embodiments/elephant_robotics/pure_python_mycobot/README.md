@@ -1,57 +1,37 @@
-# Connect with MyCobot
-### IMPORTANT: Ensure you have already updated based on the MyCobot requirements. Also, make sure that you are already running FEAGI and the Brain Visualizer. If you are using the NRS studio, then don't worry about the previous warning.
+# Elephant Robotics MyCobot
 
-1. `git clone https://github.com/feagi/feagi-connector.git`
-2. `cd feagi-connector/embodiments/elephant_robotics/pure_python_mycobot`
-3. `python3 -m venv venv`
-4. `source venv/bin/activate`
-5. Find the type of USB MyCobot uses.
-   (See below to find out how to find the path for USB on Linux, Mac, or Windows.)
+The arm on USB, updated as its maker describes.
 
-**Mac/Linux users:**
+## Set up
+
+FEAGI must be running first. In this folder:
+
 ```bash
-pip3 install -r requirements.txt
-python3 controller.py --magic_link "<insert link here>"  
-# Replace the bracket. This is for NRS studio. Not using NRS studio? Remove --magic_link
-```
-
-**Windows users:**
-```bash
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-python controller.py --magic_link "<insert link here>"  # Replace the bracket.
-# This is for NRS studio. Not using NRS studio? Remove --magic_link
 ```
 
----
-# Extra flags
-Example command: `python controller.py --help`
-```commandline
-optional arguments:
-  -h, --help            Show this help message and exit.
-  
-  -magic_link MAGIC_LINK, --magic_link MAGIC_LINK
-                        Use a magic link. You can find your magic link from NRS studio.
-                        
-  -magic-link MAGIC_LINK, --magic-link MAGIC_LINK
-                        Use a magic link. You can find your magic link from NRS studio.
-                        
-  -magic MAGIC, --magic_link MAGIC
-                        Use a magic link. You can find your magic link from NRS studio.
-                        
-  -ip IP, --ip IP       Specify the FEAGI IP address.
-  
-  -port PORT, --port PORT
-                        Change the ZMQ port. Use 30000 for Docker and 3000 for localhost.
+## Run
 
+```bash
+python controller.py
 ```
 
-# How to Find and Update Your USB Path in the configuration.json File
+`python controller.py --help` shows every setting. FEAGI on another computer: `--ip <address> --port 8000`.
 
-## Windows
-Check the small dialog box that appears in the right corner to see the port address. Use that name.
+The serial port is found by itself when there is only one; otherwise add `--serial COM5` (Windows) or `--serial /dev/ttyUSB0`. `--speed 1-100` sets how fast it moves.
 
-## Mac
-Open the terminal and type `ls /dev/cu.`. Before pressing enter, be sure to press tab to autocomplete the path. This should be your path to MyCobot. If it shows multiple paths, check each one until you see your robot start to move.
+When the program stops, the joints let go. Hold the arm.
 
-## Terminal
-Open the terminal, type `ls /dev/tty`, and then press tab to find your path to MyCobot.
+The first run adds these areas to the brain. In a servo or sensor column, the first voxel is the
+highest value. In a wheel column, the first voxel is full speed forward and the last full speed back.
+Ctrl+C stops it.
+
+## What the brain controls
+
+- Five servos: joint 1, 3, 4, 5 and 6. Joint 2 keeps still, because it can tip the arm over
+
+## What the brain senses
+
+- The positions of the same joints

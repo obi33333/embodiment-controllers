@@ -1,0 +1,49 @@
+{
+  "name": "gazebo_smart_car",
+  "world": "free_world",
+  "model": "smart_car.sdf",
+  "wheels": [
+    {
+      "topic": "/M0",
+      "speed": 6
+    },
+    {
+      "topic": "/M1",
+      "speed": 6
+    },
+    {
+      "topic": "/M2",
+      "speed": 6
+    },
+    {
+      "topic": "/M3",
+      "speed": 6
+    }
+  ],
+  "servos": [
+    {
+      "topic": "/S0",
+      "min": 0.1,
+      "max": 3.1,
+      "start": 1.5
+    },
+    {
+      "topic": "/S1",
+      "min": -0.2,
+      "max": 1.6,
+      "start": 1.3
+    }
+  ],
+  "cameras": [
+    "/Camera0"
+  ],
+  "motion": [
+    "/imu"
+  ],
+  "distance": [
+    {
+      "topic": "/ultrasonic0",
+      "max": 3.1
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # FEAGI Python SDK (feagi-rust-py-libs is installed transitively via feagi-core)
-feagi-core==2.2.2
+feagi-core>=2.6.29
 
 # MuJoCo physics simulator
-mujoco==3.6.0
-numpy==1.26.4
+mujoco>=3.6.0
+numpy>=1.26.4

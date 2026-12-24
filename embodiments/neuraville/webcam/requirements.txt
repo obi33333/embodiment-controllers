@@ -1,0 +1,5 @@
+feagi-core>=2.6.29
+opencv-python>=4.10
+numpy>=1.26
+# Only for --screen:
+# mss>=9.0

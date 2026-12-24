@@ -1,0 +1,13 @@
+{
+  "motor_groups": {
+    "wheels": [
+      "motor_1_front_left",
+      "motor_2_back_left",
+      "motor_3_front_right",
+      "motor_4_back_right"
+    ]
+  },
+  "joint_sensors": false,
+  "vision_center": 0.34,
+  "vision_rate_hz": 15
+}

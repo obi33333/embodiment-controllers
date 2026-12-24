@@ -1,138 +1,76 @@
 #!/usr/bin/env python
 """
-Bittle X Bluetooth Controller
-
-Simple controller for Petoi Bittle X using FEAGI Python SDK.
-Demonstrates how easy it is to connect a Bluetooth robot!
-
 Copyright 2016-2025 Neuraville Inc. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================
+
+Petoi Bittle X or Nybble over Bluetooth.
+
+Servos: 0 head, then the eight leg joints, in degrees from -90 to 90.
 """
-
-import asyncio
 import argparse
-from feagi.agent import BluetoothRobot
+import re
+
+from ble_link import UART_NOTIFY, BleLink
+from feagi_device import FeagiDevice, add_arguments, start_logging
+
+# FEAGI's channel -> the robot's joint number
+JOINTS = [0, 8, 12, 9, 13, 11, 15, 10, 14]
+GYRO_RANGE = 180.0  # degrees
 
 
-class BittleRobot(BluetoothRobot):
-    """
-    Petoi Bittle X quadruped robot controller.
-    
-    Only ~40 lines of robot-specific code!
-    All BLE and FEAGI complexity handled by SDK.
-    """
-    
-    # Bluetooth configuration (from embodiment.json)
-    BLUETOOTH_CONFIG = {
-        "device_name": "Bittle",
-        "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
-        "rx_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
-        "tx_uuid": "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
-    }
-    
-    # FEAGI-to-Bittle servo ID mapping
-    SERVO_MAP = {
-        0: 0,   # Head
-        1: 8,   # Front left top
-        2: 12,  # Front left bottom
-        3: 9,   # Front right top
-        4: 13,  # Front right bottom
-        5: 11,  # Rear left top
-        6: 15,  # Rear left bottom
-        7: 10,  # Rear right top
-        8: 14   # Rear right bottom
-    }
-    
-    def parse_sensors(self, raw_bytes: bytes) -> dict:
-        """
-        Parse Bittle's sensor data.
-        
-        Bittle sends gyro data as: "x,y,z#"
-        """
-        try:
-            data_str = raw_bytes.decode('utf-8').strip()
-            
-            # Handle gyro data (format: "x,y,z#")
-            if '#' in data_str:
-                # Clean and split
-                data_str = data_str.replace('\r', '').replace('\n', '')
-                values_str = data_str.split('#')[0]
-                values = values_str.split(',')
-                
-                # Parse floats
-                gyro_data = []
-                for val in values:
-                    clean_val = ''.join(c for c in val if c in '.-0123456789')
-                    if clean_val:
-                        gyro_data.append(float(clean_val))
-                
-                # Return in FEAGI format
-                if len(gyro_data) >= 3:
-                    return {
-                        'gyro': {
-                            '0': gyro_data[0],  # X
-                            '1': gyro_data[1],  # Y
-                            '2': gyro_data[2]   # Z
-                        }
-                    }
-        
-        except Exception as e:
-            self.logger.warning(f"Error parsing sensor data: {e}")
-        
-        return {}
-    
-    def format_motors(self, feagi_output: dict) -> bytes:
-        """
-        Format FEAGI motor commands for Bittle.
-        
-        Bittle expects servo commands as: "i servo_id angle servo_id angle"
-        """
-        try:
-            # Check for servo commands
-            if 'servo' in feagi_output:
-                command = "i"
-                
-                for feagi_id, angle in feagi_output['servo'].items():
-                    # Map FEAGI ID to Bittle servo ID
-                    bittle_id = self.SERVO_MAP.get(int(feagi_id))
-                    if bittle_id is not None:
-                        # Bittle expects angles offset by -90
-                        bittle_angle = int(angle) - 90
-                        command += f" {bittle_id} {bittle_angle}"
-                
-                if len(command) > 1:  # More than just "i"
-                    return command.encode()
-        
-        except Exception as e:
-            self.logger.warning(f"Error formatting motor command: {e}")
-        
-        return b''
+def move_command(moves) -> bytes:
+    """``i 8 -30 12 45`` moves joint 8 and 12 together."""
+    return ("i " + " ".join(f"{JOINTS[i]} {round(a)}" for i, a in sorted(moves.items()))).encode()
 
 
-def main():
-    """Main entry point"""
-    parser = argparse.ArgumentParser(description="Bittle X Bluetooth Controller")
-    parser.add_argument('--agent-id', default='bittle-001', help='Agent ID')
-    parser.add_argument('--feagi-host', default='localhost', help='FEAGI host')
-    parser.add_argument('--feagi-port', type=int, default=3000, help='FEAGI port')
-    parser.add_argument('--platform', choices=['desktop', 'cloud'], help='Platform override')
-    
+def newest_gyro(received: bytes):
+    """(the newest ``x,y,z#`` or None, what is left of an unfinished one)"""
+    *done, rest = received.split(b"#")
+    for message in reversed(done):
+        values = re.findall(rb"-?\d+(?:\.\d+)?", message)
+        if len(values) >= 3:
+            return [float(v) for v in values[-3:]], rest
+    return None, rest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Connect a Petoi robot to FEAGI over Bluetooth")
+    parser.add_argument("--name", default="Bittle", help="Its Bluetooth name (default: Bittle)")
+    add_arguments(parser)
     args = parser.parse_args()
-    
-    # Create and run robot
-    robot = BittleRobot(
-        agent_id=args.agent_id,
-        feagi_host=args.feagi_host,
-        feagi_port=args.feagi_port,
-        platform=args.platform
-    )
-    
-    # Run async
+    start_logging(args)
+
+    device = FeagiDevice("bittle", args)
+    legs = device.servos([(-90, 90)] * len(JOINTS), start=[0] * len(JOINTS))
+    motion = device.motion(1, GYRO_RANGE)
+    robot = BleLink(args.name, notify_uuid=UART_NOTIFY)
+    waiting, moves = b"", {}
     try:
-        asyncio.run(robot.run())
-    except KeyboardInterrupt:
-        print("\nShutting down gracefully...")
+        robot.open()
+        with device:
+            while device.tick():
+                gyro, waiting = newest_gyro(waiting + robot.read())
+                if gyro:
+                    motion.write(gyro=gyro)
+                moves.update(legs.read())
+                if moves and robot.ready:
+                    robot.write(move_command(moves))
+                    moves = {}
+    finally:
+        robot.close()
 
 
 if __name__ == "__main__":
     main()
-

@@ -1,145 +1,91 @@
 #!/usr/bin/env python
 """
-Cutebot Bluetooth Controller
-
-Simple controller for ELECFREAKS Cutebot using FEAGI Python SDK.
-Demonstrates the simplicity of the Bluetooth robot framework!
-
 Copyright 2016-2025 Neuraville Inc. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================
+
+ELECFREAKS Cutebot over Bluetooth, with web_html_microbit/microbit-bluetooth-allsensors.hex on its
+micro:bit (the program is in pyhon_makecode.txt).
+
+Wheels: 0 left, 1 right.
 """
-
-import asyncio
 import argparse
-from feagi.agent import BluetoothRobot
+import re
+import time
+
+from ble_link import BleLink
+from feagi_device import FeagiDevice, add_arguments, start_logging
+
+# The micro:bit's serial service has the two directions the other way round than most boards.
+WRITE = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+NOTIFY = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
+# left and right line, x, y, z (each + 1000), distance in cm, loudness
+MESSAGE = re.compile(rb"([tf])([tf])(\d{4})(\d{4})(\d{4})(\d{1,2})(\d{2})(?=[tf]|$)")
+REPEAT_S = 0.08  # the car stops by itself after about 0.1 s without a command
 
 
-class CutebotRobot(BluetoothRobot):
-    """
-    ELECFREAKS Cutebot tri-wheeled robot controller.
-    
-    Only ~35 lines of robot-specific code!
-    """
-    
-    # Bluetooth configuration (from embodiment.json)
-    BLUETOOTH_CONFIG = {
-        "device_name": "BBC micro:bit",
-        "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
-        "rx_uuid": "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
-        "tx_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
-    }
-    
-    def parse_sensors(self, raw_bytes: bytes) -> dict:
-        """
-        Parse Cutebot's sensor data.
-        
-        Cutebot (micro:bit) sends:
-        - Gyro: "Gx,y,z#"
-        - Accelerometer: "Ax,y,z#"
-        - IR sensors: "I0,1#"
-        - Ultrasonic: "Udist#"
-        """
-        try:
-            data_str = raw_bytes.decode('utf-8').strip()
-            
-            if not '#' in data_str:
-                return {}
-            
-            # Split and clean
-            data_str = data_str.replace('\r', '').replace('\n', '')
-            values_str = data_str.split('#')[0]
-            
-            # Parse based on prefix
-            if values_str.startswith('G'):  # Gyro
-                values = [float(v) for v in values_str[1:].split(',') if v]
-                if len(values) >= 3:
-                    return {
-                        'gyro': {
-                            '0': [values[0], values[1], values[2]]
-                        }
-                    }
-            
-            elif values_str.startswith('A'):  # Accelerometer
-                values = [float(v) for v in values_str[1:].split(',') if v]
-                if len(values) >= 3:
-                    return {
-                        'accelerometer': {
-                            '0': [values[0], values[1], values[2]]
-                        }
-                    }
-            
-            elif values_str.startswith('I'):  # Infrared
-                values = [int(v) for v in values_str[1:].split(',') if v]
-                if len(values) >= 2:
-                    return {
-                        'infrared': {
-                            '0': values[0],
-                            '1': values[1]
-                        }
-                    }
-            
-            elif values_str.startswith('U'):  # Ultrasonic
-                distance = float(values_str[1:])
-                return {
-                    'proximity': {
-                        '0': distance
-                    }
-                }
-        
-        except Exception as e:
-            self.logger.warning(f"Error parsing sensor data: {e}")
-        
-        return {}
-    
-    def format_motors(self, feagi_output: dict) -> bytes:
-        """
-        Format FEAGI motor commands for Cutebot.
-        
-        Cutebot expects motor commands as: "Mleft,right#"
-        where left/right are -99 to 99
-        """
-        try:
-            if 'motor' in feagi_output:
-                left = int(feagi_output['motor'].get('0', 0))
-                right = int(feagi_output['motor'].get('1', 0))
-                
-                # Clamp to -99 to 99
-                left = max(-99, min(99, left))
-                right = max(-99, min(99, right))
-                
-                command = f"M{left},{right}#"
-                return command.encode()
-        
-        except Exception as e:
-            self.logger.warning(f"Error formatting motor command: {e}")
-        
-        return b''
+def wheel_command(left: float, right: float) -> bytes:
+    """Right wheel first: 0 or 1 for forward or back and two digits; then 2 or 3 for the left."""
+    def part(speed: float, forward: int) -> str:
+        return f"{forward + (speed < 0)}{round(abs(speed) * 99):02d}"
+    return f"{part(right, 0)}{part(left, 2)}#".encode()
 
 
-def main():
-    """Main entry point"""
-    parser = argparse.ArgumentParser(description="Cutebot Bluetooth Controller")
-    parser.add_argument('--agent-id', default='cutebot-001', help='Agent ID')
-    parser.add_argument('--feagi-host', default='localhost', help='FEAGI host')
-    parser.add_argument('--feagi-port', type=int, default=3000, help='FEAGI port')
-    parser.add_argument('--platform', choices=['desktop', 'cloud'], help='Platform override')
-    
+def newest_reading(received: bytes):
+    found = MESSAGE.findall(received)
+    if not found:
+        return None
+    left, right, *numbers = found[-1]
+    x, y, z, distance, loudness = map(int, numbers)
+    return {"line": (left == b"t", right == b"t"), "acc": (x - 1000, y - 1000, z - 1000),
+            "distance": distance, "loudness": loudness}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Connect a Cutebot to FEAGI")
+    parser.add_argument("--name", default="micro:bit", help="Its Bluetooth name (default: micro:bit)")
+    add_arguments(parser)
     args = parser.parse_args()
-    
-    # Create and run robot
-    robot = CutebotRobot(
-        agent_id=args.agent_id,
-        feagi_host=args.feagi_host,
-        feagi_port=args.feagi_port,
-        platform=args.platform
-    )
-    
-    # Run async
+    start_logging(args)
+
+    device = FeagiDevice("cutebot", args)
+    wheels = device.wheels(2)
+    line = device.levels("MiscData", 2)
+    loudness = device.gauges(1)
+    distance = device.levels("Proximity", 1)
+    motion = device.motion(2000, 1)
+    robot = BleLink(args.name, (WRITE,), NOTIFY)
+    moving, sent = False, 0.0
     try:
-        asyncio.run(robot.run())
-    except KeyboardInterrupt:
-        print("\nShutting down gracefully...")
+        robot.open()
+        with device:
+            while device.tick():
+                reading = newest_reading(robot.read())
+                if reading:
+                    for i, seen in enumerate(reading["line"]):
+                        line.write(i, seen)
+                    motion.write(acc=reading["acc"])
+                    distance.write_range(0, reading["distance"], 0, 99)
+                    loudness.write_range(0, reading["loudness"], 0, 99)
+                speeds = wheels.read()
+                drive = any(speeds.values())
+                if (drive or moving) and robot.ready and time.monotonic() - sent >= REPEAT_S:
+                    robot.write(wheel_command(speeds[0], speeds[1]))
+                    moving, sent = drive, time.monotonic()
+    finally:
+        robot.close()
 
 
 if __name__ == "__main__":
     main()
-

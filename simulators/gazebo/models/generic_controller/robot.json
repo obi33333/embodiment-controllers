@@ -1,0 +1,14 @@
+{
+  "name": "gazebo_robot",
+  "world": "free_world",
+  "drive": [
+    {
+      "topic": "/cmd_vel",
+      "speed": 1.0,
+      "turn": 1.0
+    }
+  ],
+  "cameras": [
+    "/camera"
+  ]
+}

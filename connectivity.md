@@ -13,16 +13,8 @@ There are three environments where you can connect to Neurorobotics Studio (NRS)
 
 ## Neurorobotics Studio (NRS)
 
-1. **Magic Link Usage**:  
-   The magic link is used by NRS to connect your embodiment to FEAGI. To obtain the magic link:
-   - Navigate to the **NRS tab** above the brain visualizer.
-   - Click **Embodiment**, then click the **Magic Link** button next to "Custom Connect."
-
-2. **Connect with NRS**:  
-   Use the following command to connect:  
-   ```
-   python controller.py --magic_link "<paste magic link URL here>"
-   ```
+Studio starts its own controllers. To connect one from this library, start it on the same computer while an
+experiment is open: `python controller.py`. The old `--magic_link` flag only exists in Cozmo's controller.
 
 ---
 
@@ -94,30 +86,11 @@ There are three environments where you can connect to Neurorobotics Studio (NRS)
 7. Click "Essential."
 
 
-# Extra flags
-Example command: `python controller.py --help`
-```commandline
-optional arguments:
-  -h, --help            Show this help message and exit.
-  
-  -magic_link MAGIC_LINK, --magic_link MAGIC_LINK
-                        Use a magic link. You can find your magic link from NRS studio.
-                        
-  -magic-link MAGIC_LINK, --magic-link MAGIC_LINK
-                        Use a magic link. You can find your magic link from NRS studio.
-                        
-  -magic MAGIC, --magic MAGIC
-                        Use a magic link. You can find your magic link from NRS studio.
-                        
-  -ip IP, --ip IP       Specify the FEAGI IP address.
-  
-  -port PORT, --port PORT
-                        Change the ZMQ port. Use 30000 for Docker and 3000 for localhost.
-                        
-  -usb_address USB_ADDRESS, --usb_address USB_ADDRESS
-                        Specify the USB port for connecting to your embodiment via a USB cable. This flag is optional
-                        and only needs to be set once.
-```
+# Flags every controller has
 
-## Learn More About Controllers
-For detailed information, visit: [create_controller.md](docs/create_controller.md)
+| Flag | What |
+|---|---|
+| `--ip` | Address of the computer FEAGI runs on (default: this one) |
+| `--port` | FEAGI's API port (default: 8000) |
+| `--rate` | Rounds per second |
+| `--verbose` | Say more |

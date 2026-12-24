@@ -1,3 +1,5 @@
+> **Replaced by [`../webcam`](../webcam).** This version needs `feagi_connector`, which is retired and can no longer be installed.
+
 # Quick start
 ### Connect to your webcam
 `pip3 install feagi_connector_video_capture`

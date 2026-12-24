@@ -1,0 +1,149 @@
+{
+  "schema_version": "1.0.0",
+  "bundle": {
+    "id": "webcam",
+    "version": "1.0.0",
+    "created_at": "2026-12-24T00:00:00Z",
+    "updated_at": "2026-12-24T00:00:00Z",
+    "build_number": 1,
+    "checksum": ""
+  },
+  "controller": {
+    "name": "Webcam",
+    "description": "Sends a webcam, video file, picture or screen into simple or segmented vision areas.",
+    "long_description_file": "README.md",
+    "author": {
+      "name": "Neuraville Inc.",
+      "email": "support@neuraville.com",
+      "url": "https://neuraville.com"
+    },
+    "category": "embodiment",
+    "subcategory": "webcam",
+    "tags": [
+      "webcam",
+      "camera",
+      "video",
+      "vision",
+      "beginner"
+    ],
+    "license": "Apache-2.0"
+  },
+  "source": {
+    "repository": "https://github.com/feagi/embodiment-controllers",
+    "path": "embodiments/neuraville/webcam",
+    "commit": "",
+    "branch": "main",
+    "last_synced": "2026-12-24T00:00:00Z"
+  },
+  "requirements": {
+    "feagi_core": {
+      "min_version": "2.6.29",
+      "max_version": null,
+      "tested_with": "feagi-core 2.6.29"
+    },
+    "python": {
+      "min_version": "3.10.0",
+      "max_version": null,
+      "tested_with": "3.13"
+    },
+    "platform": {
+      "supported": [
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "tested": [
+        "windows"
+      ]
+    },
+    "external": "A webcam, or a video or picture file",
+    "hardware": {
+      "cpu_cores": 1,
+      "ram_mb": 256,
+      "disk_mb": 50,
+      "gpu": false
+    },
+    "dependencies": {
+      "system": [],
+      "python": [
+        "feagi-core>=2.6.29",
+        "opencv-python>=4.10",
+        "numpy>=1.26"
+      ]
+    }
+  },
+  "capabilities": {
+    "sensors": {
+      "camera": {
+        "count": 1,
+        "description": "One vision unit per camera. Uses the vision areas a brain has, or adds simple vision."
+      }
+    },
+    "actuators": {}
+  },
+  "media": {
+    "thumbnail": {
+      "url": "",
+      "checksum": ""
+    },
+    "hero": {
+      "url": "",
+      "checksum": ""
+    },
+    "demo_video": {
+      "url": "",
+      "duration_seconds": 0,
+      "checksum": ""
+    },
+    "demo_gif": {
+      "url": "",
+      "duration_seconds": 0,
+      "checksum": ""
+    },
+    "screenshots": []
+  },
+  "examples": [],
+  "installation": {
+    "type": "python_venv",
+    "entry_point": "controller.py",
+    "install_script": null,
+    "post_install_checks": []
+  },
+  "marketplace": {
+    "status": "active",
+    "featured": false,
+    "price": {
+      "amount": 0,
+      "currency": "USD",
+      "model": "free"
+    },
+    "stats": {
+      "downloads": 0,
+      "rating": 0.0,
+      "rating_count": 0,
+      "views": 0
+    },
+    "visibility": "public",
+    "review": {
+      "status": "pending",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "notes": ""
+    }
+  },
+  "support": {
+    "documentation": "https://docs.feagi.org",
+    "issues": "https://github.com/feagi/embodiment-controllers/issues",
+    "discord": "https://discord.gg/feagi",
+    "email": "support@neuraville.com"
+  },
+  "changelog": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-24",
+      "changes": [
+        "Replaces feagi_connector_video_capture, which needs the retired feagi_connector library"
+      ]
+    }
+  ]
+}

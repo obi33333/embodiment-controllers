@@ -1,25 +1,36 @@
-# For Windows, Linux, or Mac with Lite6 and FEAGI
-1. `git clone https://github.com/feagi/feagi-connector.git`
-2. `cd feagi/embodiments/ufactory/lite_6`
-3. `python3 -m venv venv`
-4. `source venv/bin/activate (windows: venv/Scripts/activate)` 
-5. Connect your ufactory arm.
-6. Run Python using the commands below:
-   1. Mac/Linux users:
-      1. `pip3 install -r requirements.txt`
-   2. Windows users:
-      1. `pip install -r requirements.txt`
-7. `git clone git@github.com:xArm-Developer/xArm-Python-SDK.git xArm`
-8. `pip3 install -r requirements.txt`
-9. `cd xArm && python setup.py install`
-10. `cd ..`
-11. For Mac/Linux: `python3 controller.py --magic_link "< replace here with square bracket>"`
-    For Windows: `python controller.py --magic_link "< replace here with square bracket>"`
+# UFACTORY Lite 6
 
+The arm on your network, with its emergency stop cleared in [UFACTORY Studio](https://www.ufactory.cc/ufactory-studio/). In Neurorobotics Studio, use the xArm Connector instead.
 
-Networking section:
-Windows:
-1) Follow this instruction from quick start:https://usa.ufactory.cc/download-lite6-robot
-2) Go to page 3, Figure 4.1 and start from there.
-3) Download the ufactory studio to remove the estop. 
-https://usa.ufactory.cc/ufactory-studio
+## Set up
+
+FEAGI must be running first. In this folder:
+
+```bash
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+## Run
+
+```bash
+python controller.py --robot 192.168.1.156
+```
+
+`python controller.py --help` shows every setting. FEAGI on another computer: `--ip <address> --port 8000`.
+
+Keep clear of the arm: it follows the brain at once. `--speed` is in degrees per second.
+
+The first run adds these areas to the brain. In a servo or sensor column, the first voxel is the
+highest value. In a wheel column, the first voxel is full speed forward and the last full speed back.
+Ctrl+C stops it.
+
+## What the brain controls
+
+- Six servos: joints 1 to 6
+- Switches: 0 vacuum on, 1 vacuum off, 2 open the gripper, 3 close it
+
+## What the brain senses
+
+- The positions of the joints

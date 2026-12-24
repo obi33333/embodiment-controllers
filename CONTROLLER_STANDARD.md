@@ -1,4 +1,4 @@
-# FEAGI Embodiment Controller Standard v1.0
+# FEAGI Embodiment Controller Standard v2.0
 
 This document defines the technical requirements for all controllers in the `embodiment-controllers` repository. Following this standard ensures your controller is compatible with FEAGI Core and can be discovered, installed, and used by the community.
 
@@ -27,16 +27,14 @@ embodiment-controllers/
 │   └── {manufacturer}/
 │       └── {product}/
 │           ├── controller.py
-│           ├── capabilities.json
-│           ├── networking.json
+│           ├── feagi_device.py
 │           ├── requirements.txt
 │           └── README.md
 └── simulators/
     └── {simulator_name}/
         └── {model}/
             ├── controller.py
-            ├── capabilities.json
-            ├── networking.json
+            ├── feagi_device.py
             ├── requirements.txt
             └── README.md
 ```
@@ -51,159 +49,108 @@ embodiment-controllers/
 
 ## Required Files
 
-Every controller **must** include these five files:
+Every controller **must** include these files:
 
 ### 1. `controller.py`
 
 The main Python script that:
-- Connects to FEAGI Core (via `feagi_connector`)
+- Connects to FEAGI Core (via `feagi_device.py`, on the FEAGI Python SDK)
 - Reads sensor data from the embodiment
 - Sends actuator commands to the embodiment
 - Runs the main control loop
 
 **Naming**: Must be named `controller.py`
 
-**Required Structure**:
+**Required Structure** (this is [the template](embodiments/template/controller.py)):
 ```python
-#!/usr/bin/env python
-"""
-Copyright 2016-2025 Neuraville Inc. All Rights Reserved.
-Licensed under the Apache License, Version 2.0
-"""
+import argparse
+import logging
+import math
+import time
 
-from feagi_connector import sensors, actuators, pns_gateway as pns
-from feagi_connector import feagi_interface as feagi
-from feagi_connector.version import __version__
+from feagi_device import FeagiDevice, add_arguments, start_logging
 
-def action(obtained_data):
-    """Process FEAGI output and control embodiment"""
-    pass
+
+class MyRobot:
+    """TODO: put your robot's own commands here."""
+
+    def turn_wheel(self, wheel: int, speed: float) -> None:
+        logging.info("Wheel %d: %.2f", wheel, speed)
+
+    def move_arm(self, joint: int, degrees: float) -> None:
+        logging.info("Joint %d: %.0f degrees", joint, degrees)
+
+    def light(self, on: bool) -> None:
+        logging.info("Light %s", "on" if on else "off")
+
+    def distance_cm(self) -> float:
+        return 50 + 50 * math.sin(time.monotonic())
+
+    def stop(self) -> None:
+        logging.info("Robot stopped")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Connect my robot to FEAGI")
+    # TODO: your own settings, such as parser.add_argument("--robot", help="The robot's address")
+    add_arguments(parser)  # --ip, --port and the other settings every controller has
+    args = parser.parse_args()
+    start_logging(args)
+
+    # TODO: what your robot has. The brain gets one area for each line.
+    device = FeagiDevice("my_robot", args)
+    wheels = device.wheels(2)  # speeds from -1 to 1
+    arm = device.servos([(0, 180), (-90, 90)])  # positions, each with its lowest and highest
+    lamp = device.switches(1)  # on while its neuron fires
+    distance = device.levels("Proximity", 1)  # a sensor
+    # Also: device.motion(...), device.camera(), device.gauges(...), device.grid(...)
+
+    robot, speeds, lit = MyRobot(), {}, False
+    try:
+        with device:  # connects, and says so if there is no FEAGI
+            while device.tick():  # sends, receives and waits for the next round
+                distance.write_range(0, robot.distance_cm(), 0, 100)
+                for wheel, speed in wheels.read().items():
+                    if speed != speeds.get(wheel, 0.0):
+                        speeds[wheel] = speed
+                        robot.turn_wheel(wheel, speed)
+                for joint, degrees in arm.read().items():  # only the ones with a new position
+                    robot.move_arm(joint, degrees)
+                if bool(lamp.on()) != lit:
+                    lit = not lit
+                    robot.light(lit)
+    finally:
+        robot.stop()  # also after Ctrl+C or an error
+
 
 if __name__ == "__main__":
-    config = feagi.build_up_from_configuration()
-    
-    # Connect to FEAGI
-    feagi_settings, runtime_data, api_address, feagi_ipu_channel, feagi_opu_channel = \
-        feagi.connect_to_feagi(feagi_settings, runtime_data, agent_settings, 
-                               capabilities, __version__)
-    
-    # Main control loop
-    while True:
-        # Read sensors from embodiment
-        sensor_data = read_sensors()
-        
-        # Get commands from FEAGI
-        message_from_feagi = pns.message_from_feagi
-        if message_from_feagi:
-            obtained_signals = pns.obtain_opu_data(message_from_feagi)
-            action(obtained_signals)
-        
-        # Send sensor data to FEAGI
-        pns.signals_to_feagi(sensor_data, feagi_ipu_channel, 
-                            agent_settings, feagi_settings)
+    main()
 ```
+
+| Line | What the brain gets | You use |
+|---|---|---|
+| `device.wheels(2)` | One column for each wheel | `read()`: speeds from -1 to 1 |
+| `device.servos([(0, 180)])` | One column for each joint | `read()`: new positions, in your own units |
+| `device.switches(4)` | One voxel each | `on()` while firing, `pressed()` once for each press |
+| `device.levels("Proximity", 3)` | One column each. Also `Servo`, `MiscData` | `write(i, 0..1)` or `write_range(i, value, low, high)` |
+| `device.gauges(1)` | Values without a kind of their own, such as a battery | `write_range(i, value, low, high)` |
+| `device.motion(20, 10)` | Acceleration and gyro, with their largest values | `write(acc, gyro)` |
+| `device.camera()` | A vision area; the one the brain has, if there is one | `write(picture)`, RGB |
+| `device.grid(64, 16, 1)` | An area of any size | `write(array)` |
 
 ---
 
-### 2. `capabilities.json`
+### 2. `feagi_device.py`
 
-Defines the sensors (inputs) and actuators (outputs) of your embodiment.
-
-**Structure**:
-```json
-{
-  "capabilities": {
-    "input": {
-      "camera": {
-        "0": {
-          "custom_name": "front_camera",
-          "disabled": false,
-          "feagi_index": 0,
-          "threshold_default": 1
-        }
-      },
-      "servo_position": {
-        "0": {
-          "custom_name": "joint_1",
-          "disabled": false,
-          "feagi_index": 0,
-          "max_value": 180,
-          "min_value": 0
-        }
-      }
-    },
-    "output": {
-      "servo": {
-        "0": {
-          "custom_name": "joint_1",
-          "default_value": 90,
-          "disabled": false,
-          "feagi_index": 0,
-          "max_power": 10,
-          "max_value": 180,
-          "min_value": 0
-        }
-      }
-    }
-  }
-}
-```
-
-**Supported Sensor Types**:
-- `camera` - Vision (images/video)
-- `servo_position` - Joint angle feedback
-- `accelerometer` - 3-axis acceleration
-- `gyro` - 3-axis gyroscope
-- `proximity` - Distance sensors (ultrasonic, LiDAR, IR)
-- `pressure` - Force/touch sensors
-- `infrared` - IR light detection
-- `battery` - Battery level percentage
-
-**Supported Actuator Types**:
-- `servo` - Position-controlled joints
-- `motor` - Velocity-controlled motors
-- `led` - Light emitters
-- `motion_control` - 6DOF movement (roll, pitch, yaw, x, y, z)
-- `misc` - Custom actuators
-
-**Tool**: Use the [Controller Configurator](https://github.com/feagi/controller_configurator) to generate this file
+A copy of [common/feagi_device.py](common/feagi_device.py), which handles the connection. Never change the copy:
+change the original and run `python common/sync.py`. Bluetooth controllers also have a copy of `ble_link.py`.
 
 ---
 
-### 3. `networking.json`
+### 3. Settings
 
-Defines default connection settings for FEAGI.
-
-**Structure**:
-```json
-{
-  "description": "Controller Name",
-  "version": "v1.0.0",
-  "feagi_settings": {
-    "feagi_url": "http://127.0.0.1",
-    "feagi_api_port": 8000,
-    "magic_link": "null"
-  },
-  "agent_settings": {
-    "agent_data_port": 10009,
-    "agent_id": "unique_controller_id",
-    "agent_type": "embodiment",
-    "compression": true,
-    "godot_websocket_ip": "0.0.0.0",
-    "godot_websocket_port": 9052
-  }
-}
-```
-
-**Key Fields**:
-- `agent_id` - Unique identifier for your controller (e.g., "petoi_bittle", "mujoco_humanoid")
-- `agent_type` - Always `"embodiment"` for physical/simulated robots
-- `compression` - Enable ZMQ compression (recommended: `true`)
-
-**Note**: Users can override these via command-line flags:
-```bash
-python controller.py --ip 192.168.1.100 --port 30000 --magic_link "..."
-```
+Everything a user can change is a flag, with a sensible default. There is no `capabilities.json` or
+`networking.json` any more.
 
 ---
 
@@ -213,14 +160,15 @@ Lists Python dependencies.
 
 **Minimum Requirement**:
 ```
-feagi_connector>=1.0.0
+feagi-core>=2.6.29
+numpy>=1.26
 ```
 
 **Example** (for a robot with serial communication):
 ```
-feagi_connector>=1.0.0
+feagi-core>=2.6.29
+numpy>=1.26
 pyserial>=3.5
-numpy>=1.21.0
 ```
 
 **Best Practices**:
@@ -266,12 +214,7 @@ python controller.py
 
 **Remote FEAGI** (Docker, another computer):
 ```bash
-python controller.py --ip 192.168.1.100 --port 30000
-```
-
-**Neurorobotics Studio** (cloud):
-```bash
-python controller.py --magic_link "paste_your_magic_link_here"
+python controller.py --ip 192.168.1.100 --port 8000
 ```
 
 ## Capabilities
@@ -335,8 +278,7 @@ All controllers **must** support these standard flags:
 | Flag | Description | Example |
 |------|-------------|---------|
 | `--ip` | FEAGI host IP | `--ip 192.168.1.100` |
-| `--port` | FEAGI ZMQ port | `--port 30000` |
-| `--magic_link` | NRS magic link | `--magic_link "https://..."` |
+| `--port` | FEAGI API port | `--port 8000` |
 | `--help` | Show help | `--help` |
 
 Additional embodiment-specific flags are allowed:
@@ -356,17 +298,14 @@ python controller.py --usb_port /dev/ttyUSB0 --baudrate 115200
 4. Test sensor data flow (check FEAGI brain visualizer)
 5. Test actuator commands (send commands from FEAGI)
 
-### 2. Test with Neurorobotics Studio
+### 2. Test without the robot
 
-1. Visit [Neurorobotics Studio](https://studio.feagi.org)
-2. Get magic link from Embodiment tab
-3. Run: `python controller.py --magic_link "..."`
-4. Verify connection
+Add a pretend device to `tests/fakes` and a case to `tests/cases.py`, then run `tests/try_on_feagi.py`.
 
 ### 3. Test in Docker
 
 1. Start FEAGI via Docker Compose
-2. Run: `python controller.py --ip 127.0.0.1 --port 30000`
+2. Run: `python controller.py --ip 127.0.0.1 --port 8000`
 3. Verify connection
 
 ---
@@ -436,6 +375,7 @@ The marketplace handles:
 
 ## Version History
 
+- **v2.0** (2026-12-24): Current FEAGI SDK, flags instead of settings files
 - **v1.0** (2025-11-18): Initial standard
 
 ---

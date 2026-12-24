@@ -23,12 +23,10 @@ sudo apt-get install -y python3-dev python3-rpi.gpio
 sudo apt-get install -y python3-smbus
 sudo apt-get install -y libatlas-base-dev
 sudo apt install -y python3-pip
-sudo pip3 install zmq
-sudo pip3 install feagi-connector
+sudo pip3 install "feagi-core>=2.6.29"
 sudo pip3 install rpi_ws281x
-sudo pip3 install opencv-python==4.6.0.66
+sudo pip3 install opencv-python
 sudo pip3 install -U numpy
-sudo pip3 install lz4
 sudo groupadd gpio
 sudo usermod -aG gpio "${USER}"
 echo "Setup is complete!"

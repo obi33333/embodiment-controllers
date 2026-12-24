@@ -4,17 +4,38 @@
 - Version: gz only
 - Programming: sdf, python
 
-# Controllers in this folder  
-There are three different folders at the moment: feagi_gazebo, gazebo_parser, and models (generic_controller, smart_car, taffy_bot).  
+# Run it
 
-## feagi_gazebo  
-Currently, there is nothing in it, but it uses student work from their capstone project, which is gazebo_parser. This is mainly used for the cloud to utilize and pass the SDF information.  
+```bash
+gz sim -r models/smart_car/free_world.sdf        # Mac: see Gazebo's own guide
+```
 
-## gazebo_parser  
-This design allows you to parse the SDF file into capabilities.json. The controller configurator is currently using this parser: https://brainsforrobots.com/configurator  
+In a second terminal, in this folder:
 
-## generic_controller inside the model  
-This is our best solution approach and the most dynamic design, where FEAGI can easily pick it up after the gazebo parser. It uses the `subprocess` library to communicate with FEAGI efficiently. It is designed to work with any SDF. This was created to work with students from the University of Pittsburgh. It is compatible with Mac, Windows (WSL), and Linux. This design is very accessible by anyone. 
+```bash
+pip install -r requirements.txt
+python controller.py --robot smart_car
+```
+
+`--robot taffy_bot` is the other example. If the robot is not in the open world yet, add `--add`.
+
+# Your own robot
+
+Copy `models/smart_car/robot.json`, name the topics of your robot, and give its path with `--robot`:
+
+| Key | What |
+|---|---|
+| `wheels` | `topic`, `speed` (rad/s at full speed) |
+| `servos` | `topic`, `min`, `max`, `start` |
+| `drive` | `topic` of a Twist, `speed` (m/s), `turn` (rad/s). Wheel 0 is forward and back, wheel 1 turns |
+| `cameras`, `motion` | topics |
+| `distance` | `topic`, `max` (m) |
+
+`gz topic -l` lists the topics of the open world. `models/generic_controller/robot.json` is an example
+with one Twist topic. The `controller.py` files inside `models` are the old ones; they need the retired
+`feagi_connector` library.
+
+`gazebo_paser` turns an SDF file into the old `capabilities.json`.
 
 # Set up instructions  
 There are three different ways to install Gazebo. Fortunately, Gazebo supports all platforms. The Windows OS has a slightly unique setup for installing Gazebo since it uses WSL, which is essentially a Linux environment. So, technically, you are only installing Gazebo on Linux or Mac.
@@ -53,11 +74,3 @@ https://gazebosim.org/api/transport/14/python.html
 https://gazebosim.org/api/transport/14/installation.html
 
 This allows you to obtain directly from the python, cpp, or protobuf. As right now, it's not an easy way to set up and build the gazebo without having a cmake to be built.
-
-
-# How to test your new capabilities using smart car
-1) cd to controllers/simulators/gazebo/models/smart_car
-2) Run `gz sim -r free_world.sdf` (Mac has a different command, but you need to add '-r')
-3) Open a new terminal and navigate to `controllers/simulators/gazebo/models/smart_car`
-4) Paste your newly generated capabilities into capabilities.json
-5) Run `python3 controller.py --ip FEAGI_IP_ADDRESS (NeuroRobotics Studio: Run `python3 controller.py --api_key "Paste_your_api_key_here")

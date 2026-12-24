@@ -6,95 +6,43 @@ On the left is any type of embodiment, which can be WebSocket-based, serial-base
 When the robot sends data, such as sensor readings or camera feed, it passes through the controller. The controller then processes and sends the updated data to FEAGI. Similarly, when FEAGI wants to control the robot—for example, moving a wheel—it sends data to the controller, which converts the commands based on your robot's capabilities and transmits them in the robot's native protocol. The wheel then moves according to these translated commands. In this way, the controller facilitates bidirectional communication between FEAGI and your robot.
 
 
-# Creation of Custom Controller
-The controller enables communication between FEAGI and your robot. It is designed to allow FEAGI to control your embodiment (such as simulations, models, or physical robots).
+# Make your own
 
-If you want to connect FEAGI with your own robot, this is the right place for you. There are three different ways your controller can be used for: the Neurorobotics Studio website, Docker, or locally. The Neurorobotics Studio is a website that requires no setup. We also offer Docker and local options. Docker allows you to open a container without additional setup work. The local option lets you build source code directly and access FEAGI directly.
+1. Copy [embodiments/template](../embodiments/template). It runs as it is, with a pretend robot.
+2. In `controller.py`, say what your robot has:
 
-# How to Create Your Own Controller
-Creating your own controller is a highly customizable process, and there is no single "right way" to approach it. This repository contains multiple controllers because there is no universal standard for generic devices or robots. However, many components share commonalities. For instance, accelerometers typically return x, y, and z coordinates, while batteries provide percentage values.
+| Line | What the brain gets | You use |
+|---|---|---|
+| `device.wheels(2)` | One column for each wheel | `read()`: speeds from -1 to 1 |
+| `device.servos([(0, 180)])` | One column for each joint | `read()`: new positions, in your own units |
+| `device.switches(4)` | One voxel each | `on()` while firing, `pressed()` once for each press |
+| `device.levels("Proximity", 3)` | One column each. Also `Servo`, `MiscData` | `write(i, 0..1)` or `write_range(i, value, low, high)` |
+| `device.gauges(1)` | Values without a kind of their own, such as a battery | `write_range(i, value, low, high)` |
+| `device.motion(20, 10)` | Acceleration and gyro, with their largest values | `write(acc, gyro)` |
+| `device.camera()` | A vision area; the one the brain has, if there is one | `write(picture)`, RGB |
+| `device.grid(64, 16, 1)` | An area of any size | `write(array)` |
 
-This guide will walk you through implementing and integrating controllers for new or unfamiliar devices.
+3. Replace the pretend robot with your own commands.
+4. Start FEAGI, then `python controller.py`. The areas appear in the brain by themselves.
 
----
+There are no settings files: `python controller.py --help` shows everything a user can change. `feagi_device.py`
+comes with the template and handles the connection. It connects again when FEAGI restarts or another brain is
+loaded. A Bluetooth robot also needs [ble_link.py](../common/ble_link.py); see
+[Petoi Bittle](../embodiments/petoi/bittle/controller.py).
 
-## Requirements
+Do not change the copies of these two files. Change the ones in `common`, then run `python common/sync.py`.
 
-To create a functional controller, you will need the following components:
+An area keeps its size. If you change how many motors or levels a device has, delete its old area in the brain
+first; FEAGI refuses a device whose area has another size, and the controller says so.
 
-1. **`capabilities.json`** - Available at [Controller configurator](https://github.com/feagi/controller_configurator)
-2. **`networking.json`** - Included in the controller template
-3. **`controller.py`** - Included in the controller template
-4. **`requirements.txt`** - Included in the controller template
-5. **`feagi_connector`** - Install using:  
-   ```bash
-   pip3 install feagi_connector
-   ```
-   
+## Try it without the robot
 
-
----
-
-## Understanding `networking.json`
-
-The `networking.json` file enables FEAGI to establish a connection with your controller. Below are the key fields and their purposes:
-
-- **`feagi_host`**: Specifies the host address for FEAGI.  
-  - If running locally, use `127.0.0.1`.  
-  - To connect to another computer, replace this with that computer's IP address.
-  
-- **`magic_link`**: Can be updated by using the `--magic_link` flag such as `python3 controller.py --magic_link "your_magic_paste"
-
-- **`feagi_api_port`**: Defaults to FEAGI's API port.
-
-- **`feagi_url`**: Overrides `feagi_host`.  
-  - If `feagi_url` matches `feagi_host`, it defaults to `feagi_host`.  
-  - If using an API, SDK, or URL-based communication, it skips `feagi_host`.
-
-- **Compression**: Enables ZMQ data compression to improve data exchange speed.
-
-- **Agent-related fields**:
-  - `agent_type`, `agent_id`, and `agent_data_port`: Used by FEAGI to map agents.
-
----
-
-## Understanding `capabilities.json`
-
-The `capabilities.json` file helps the FEAGI connector understand the features of your embodiment (e.g., simulation, robot, or any device). These capabilities are defined by the controller configurator.
-
-### Data Types
-
-There are two main types of data: **input (sensors)** and **output (actuators)**.
-
-#### Actuators:
-1. **Servo**: Used for incremental or degree-based positioning. Ideal for actuators requiring fixed positions.
-2. **Motor**: Moves continuously and supports a "cool-down" feature (rolling window). For example:
-   - A value of `1`: Power decreases from maximum to 0 immediately.
-   - A value of `4`: Power decreases gradually (e.g., 400 → 300 → 200 → 100 → 0).
-3. **LED**: Controls light sources such as LEDs, light bulbs, or screen backlights.
-4. **Motion Control**: Handles yaw, roll, pitch, and other movement commands (e.g., godot, unreal, simulation, ps5 controller or robots).
-
-#### Sensors:
-1. **Camera**: Captures video or images for vision-based tasks.
-2. **Infrared**: Detects light intensity (dark vs. bright).
-3. **Proximity**: Measures distance using devices like LiDAR, ultrasonic sensors, or range finders.
-4. **Pressure**: Measures force or flex (e.g., pressure sensors).
-5. **Servo Position**: Tracks real-time servo positions using encoders or joint sensors.
-6. **Gyro**: Reads gyroscopic data.
-7. **Accelerometer**: Reads acceleration data along x, y, and z axes.
-8. **Battery**: Monitors battery percentage in real time.
-
----
-
-## Understanding `requirements.txt`
-
-The `requirements.txt` file documents the dependencies required for your controller to function correctly. To check the installed version of the `feagi_connector`, run:
+`tests/fakes` has pretend devices and `tests/cases.py` says what each controller must do with them. With a FEAGI
+that you do **not** need (the brain is replaced):
 
 ```bash
-pip3 show feagi_connector
+python tests/try_on_feagi.py --port 8000 --genome empty.genome petoi
 ```
-
----
 
 ## Achieving Smooth Robot Movement
 

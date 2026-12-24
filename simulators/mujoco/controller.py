@@ -29,10 +29,28 @@ from feagi.pns.outputs import ServoMotor, RotaryMotor
 from feagi.pns import brain_output
 import inspect
 
-from mcp_introspection import MujocoIntrospectionServer
+from feagi_connection import (
+    LOCAL_AUTH_TOKEN_B64,
+    FeagiNotFound,
+    fetch_zmq_ports,
+    make_agent_id,
+    pick,
+)
 from motor_ephemeral_utils import resolve_servo_ctrl_command
-from spatial_pointer_config import SpatialPointerConfig, parse_spatial_pointer_block
+
+# These two modules are not part of this repository. Without them everything
+# except the MCP introspection server and Cartesian pointer control works.
+try:
+    from mcp_introspection import MujocoIntrospectionServer
+except ImportError:
+    MujocoIntrospectionServer = None
+try:
+    from spatial_pointer_config import SpatialPointerConfig, parse_spatial_pointer_block
+except ImportError:
+    SpatialPointerConfig = Any
+    parse_spatial_pointer_block = None
 import mujoco_viewer_geometry as viewer_geometry
+import vision_areas
 
 
 # Standard logger (keeps controller compatible with released feagi SDK wheels)
@@ -44,6 +62,11 @@ logger = logging.getLogger("mujoco_controller")
 
 # Configuration
 RUNTIME = float('inf')
+# Speed levels of a rotary motor area, from full forward (0) to full reverse.
+ROTARY_LEVELS = 9
+# FEAGI sends motor frames about 15 times a second, far less often than the
+# simulation steps. A wheel keeps its speed this long after its last command.
+ROTARY_HOLD_S = 0.25
 NAME_MAPPING_FILENAME = "mujoco_feagi_mappings.json"
 MISC_RESET_TRIGGER_THRESHOLD = 0.0
 MISC_RESET_BUNDLE_ID = "misc_reset"
@@ -390,7 +413,13 @@ def _load_mujoco_name_translator(model_xml_path: str) -> MujocoNameTranslator:
 
     spatial_pointer = None
     spatial_pointer_raw = payload.get("spatial_pointer")
-    if spatial_pointer_raw is not None:
+    if spatial_pointer_raw is not None and parse_spatial_pointer_block is None:
+        logger.warning(
+            "[NAME_MAP] '%s' asks for Cartesian pointer control, which needs "
+            "spatial_pointer_config.py. Joints work as usual.",
+            NAME_MAPPING_FILENAME,
+        )
+    elif spatial_pointer_raw is not None:
         spatial_pointer = parse_spatial_pointer_block(spatial_pointer_raw)
     spatial_pointer_ee_site = "link_tcp"
     raw_ee_site = payload.get("spatial_pointer_ee_site")
@@ -883,6 +912,84 @@ def _build_body_hierarchy(roots: list[ET.Element]) -> tuple[dict, dict, dict, di
             visit_body(body, None)
 
     return body_children, body_parent, body_joints, joint_to_body
+
+
+def _load_motor_groups(mapping_path: Optional[str]) -> dict[str, list[str]]:
+    """Which motors share a motor area, if the model says so.
+
+    ``motor_groups`` in ``mujoco_feagi_mappings.json`` maps a group name to actuator
+    names in channel order. Without it each limb is a group, so every wheel of a car
+    would get a motor area of its own.
+    """
+    groups: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for name, actuators in (_read_mapping_key(mapping_path, "motor_groups", None) or {}).items():
+        names = [_sanitize_name(actuator) for actuator in actuators]
+        if seen.intersection(names) or len(set(names)) != len(names):
+            raise ValueError(f"motor_groups lists an actuator twice: {name}.")
+        seen.update(names)
+        groups[_sanitize_name(name)] = names
+    return groups
+
+
+def _read_rotary_levels(args: argparse.Namespace) -> dict[int, int]:
+    """How many speed levels the brain's own rotary motor areas have, by group.
+
+    FEAGI refuses the whole robot, cameras included, if the number differs.
+    """
+    try:
+        geometry = vision_areas.fetch_geometry(args.ip, args.port, args.feagi_http_timeout_s)
+    except (urllib.error.URLError, OSError, ValueError):
+        return {}
+    levels: dict[int, int] = {}
+    for area_id, area in geometry.items():
+        try:
+            raw = base64.b64decode(area_id, validate=True)
+        except ValueError:
+            continue
+        if len(raw) != 8 or raw[:4] != b"omot":
+            continue
+        group, depth = raw[vision_areas.GROUP_BYTE], int(area["cortical_dimensions"][2])
+        levels[group] = depth
+        if depth < 3:
+            logger.warning(
+                "[MOTOR] The motor area '%s' has %d level(s), so it cannot tell forward "
+                "from reverse. Make it %d deep: the first level is full forward, the "
+                "last is full reverse.",
+                area.get("cortical_name", area_id),
+                depth,
+                ROTARY_LEVELS,
+            )
+    return levels
+
+
+def _read_motor_snapshot(brain: Any) -> dict[str, float]:
+    """This tick's motor commands as ``unit:group:channel:mode`` -> value.
+
+    SDK 2.2 kept them in ``_motor_data`` without the unit; newer ones have
+    ``read_decoded_motor_values``.
+    """
+    if hasattr(brain, "read_decoded_motor_values"):
+        return {
+            f"{unit}:{group}:{channel}:{mode}": float(value)
+            for (unit, group, channel, mode), value in brain._decoded_motor_values.items()
+        }
+    return {
+        f"{unit}:{key}": float(value)
+        for key, value in (getattr(brain, "_motor_data", None) or {}).items()
+        for unit in ("rotary_motor", "positional_servo")
+    }
+
+
+def _read_mapping_key(mapping_path: Optional[str], key: str, default: Any) -> Any:
+    """One optional setting from a model's ``mujoco_feagi_mappings.json``."""
+    if not mapping_path or not os.path.isfile(mapping_path):
+        return default
+    try:
+        with open(mapping_path, "r", encoding="utf-8") as file_obj:
+            return json.load(file_obj).get(key, default)
+    except (OSError, ValueError):
+        return default  # _load_mujoco_name_translator already logged it
 
 
 def _select_limb_roots(body_children: dict, body_parent: dict) -> list[str]:
@@ -2767,6 +2874,22 @@ def register_mujoco_motors(
         group_names.append("ungrouped")
         group_actuator_order["ungrouped"] = sorted(ungrouped_actuators)
 
+    motor_groups = _load_motor_groups(
+        name_translator.mapping_path if name_translator is not None else None
+    )
+    if motor_groups:
+        # Listed actuators leave their automatic group. Groups that end up empty go.
+        listed = {name for names in motor_groups.values() for name in names}
+        automatic = {
+            name: [a for a in group_actuator_order[name] if a not in listed]
+            for name in group_names
+        }
+        group_actuator_order = dict(motor_groups)
+        group_actuator_order.update(
+            {name: names for name, names in automatic.items() if names}
+        )
+        group_names = list(group_actuator_order)
+
     actuator_details: dict[str, dict[str, object]] = {}
     counter = 0
     logger.info("\n[CFG] Registering %d actuators with FEAGI...", model.nu)
@@ -2778,6 +2901,10 @@ def register_mujoco_motors(
         actuator_name = _sanitize_name(actuator_name)
         ctrl_range = model.actuator_ctrlrange[i]
         min_val, max_val = ctrl_range[0], ctrl_range[1]
+        if not model.actuator_ctrllimited[i] and min_val == max_val == 0.0:
+            # MuJoCo reports 0..0 for "no limit". Read as a range it would be a
+            # motor that can never move.
+            min_val, max_val = float("-inf"), float("inf")
         actuator_details[actuator_name] = {
             "index": i,
             "range": (float(min_val), float(max_val)),
@@ -3437,6 +3564,50 @@ def _enforce_feagi_model_rate_strict(
     )
 
 
+def _resize_nearest(frame: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Scale a picture without another dependency; a no-op at the right size."""
+    have_height, have_width = frame.shape[:2]
+    if (have_width, have_height) == (width, height):
+        return frame
+    rows = (np.arange(height) * have_height) // height
+    columns = (np.arange(width) * have_width) // width
+    return np.ascontiguousarray(frame[rows][:, columns])
+
+
+def _choose_vision_layouts(
+    args: argparse.Namespace,
+    vision_units: list,
+    mapping_path: Optional[str] = None,
+) -> dict[int, vision_areas.Vision]:
+    """Pick the vision areas for each camera that should not get the standard ones.
+
+    FEAGI drops pictures that do not have the shape of the area they are for, so a
+    brain that already has vision decides the shape. A model can set
+    ``vision_center`` in ``mujoco_feagi_mappings.json`` (see ``vision_areas.Vision``).
+    """
+    center = _read_mapping_key(mapping_path, "vision_center", 1.0)
+    if args.vision == "none" or not vision_units:
+        return {}
+    try:
+        geometry = vision_areas.fetch_geometry(args.ip, args.port, args.feagi_http_timeout_s)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.warning("[VISION] Could not read the brain's vision areas: %s", exc)
+        geometry = {}
+    layouts: dict[int, vision_areas.Vision] = {}
+    for unit in vision_units:
+        group = int(unit[5])
+        existing = vision_areas.find_vision(geometry, group)
+        if existing is not None and args.vision in ("auto", existing.mode):
+            layouts[group] = existing
+        elif args.vision == "simple":
+            layouts[group] = vision_areas.new_simple(64)
+        elif center != 1.0:
+            layouts[group] = vision_areas.NEW_SEGMENTED
+        if group in layouts:
+            layouts[group] = replace(layouts[group], center=float(center))
+    return layouts
+
+
 def _build_vision_units_from_model(
     model,
     name_translator: Optional[MujocoNameTranslator] = None,
@@ -3940,68 +4111,46 @@ def _apply_mujoco_spatial_pointer_target(
 
 def main():
     parser = argparse.ArgumentParser(description="Generic MuJoCo Controller for FEAGI")
-    # Network config must be explicit (no defaults).
-    parser.add_argument("--ip", required=True, help="FEAGI API host/IP")
-    parser.add_argument("--port", type=int, required=True, help="FEAGI HTTP API port")
+    # Only the API address is needed. The ZMQ ports come from FEAGI itself.
+    parser.add_argument("--ip", default="127.0.0.1", help="FEAGI API host (default: this computer)")
+    parser.add_argument("--port", type=int, default=8000, help="FEAGI API port (default: 8000)")
+    for flag in ("motor", "registration", "sensory"):
+        parser.add_argument(
+            f"--feagi-zmq-{flag}-port",
+            type=int,
+            default=None,
+            help=f"FEAGI ZMQ {flag} port (default: ask FEAGI)",
+        )
     parser.add_argument(
-        "--feagi-zmq-motor-port",
-        type=int,
-        required=True,
-        help="FEAGI ZMQ motor port (from FEAGI network config)",
+        "--feagi-zmq-connection-timeout-ms", type=int, default=5000,
+        help="ZMQ connection timeout in ms",
     )
     parser.add_argument(
-        "--feagi-zmq-registration-port",
-        type=int,
-        required=True,
-        help="FEAGI ZMQ registration port (from FEAGI network config)",
+        "--feagi-zmq-registration-retries", type=int, default=10,
+        help="How often to try registering with FEAGI",
     )
     parser.add_argument(
-        "--feagi-zmq-sensory-port",
-        type=int,
-        required=True,
-        help="FEAGI ZMQ sensory port (from FEAGI network config)",
+        "--feagi-zmq-heartbeat-interval-s", type=float, default=5.0,
+        help="Seconds between heartbeats",
     )
     parser.add_argument(
-        "--feagi-zmq-connection-timeout-ms",
-        type=int,
-        required=True,
-        help="ZMQ connection timeout in ms (from FEAGI network config)",
-    )
-    parser.add_argument(
-        "--feagi-zmq-registration-retries",
-        type=int,
-        required=True,
-        help="ZMQ registration retries (from FEAGI network config)",
-    )
-    parser.add_argument(
-        "--feagi-zmq-heartbeat-interval-s",
-        type=float,
-        required=True,
-        help="ZMQ heartbeat interval in seconds (from FEAGI network config)",
-    )
-    parser.add_argument(
-        "--feagi-http-timeout-s",
-        type=float,
-        required=True,
-        help="HTTP timeout in seconds for FEAGI API calls (from FEAGI network config)",
+        "--feagi-http-timeout-s", type=float, default=30.0,
+        help="Timeout for FEAGI API calls in seconds",
     )
     parser.add_argument(
         "--model_xml",
-        required=True,
-        help="Path to MuJoCo model XML file",
+        default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "humanoid", "humanoid.xml"),
+        help="MuJoCo model XML file (default: the humanoid)",
     )
     parser.add_argument(
         "--agent_id",
-        required=True,
-        help="Base64 AgentDescriptor (48-byte payload) for FEAGI registration",
+        default=None,
+        help="Base64 AgentDescriptor (default: made from the model's file name)",
     )
     parser.add_argument(
         "--auth-token-b64",
-        default=os.environ.get("FEAGI_AUTH_TOKEN_B64"),
-        help=(
-            "Base64 auth token (must decode to 32 bytes). "
-            "Defaults to FEAGI_AUTH_TOKEN_B64 env var."
-        ),
+        default=os.environ.get("FEAGI_AUTH_TOKEN_B64") or LOCAL_AUTH_TOKEN_B64,
+        help="Base64 auth token, 32 bytes (default: FEAGI_AUTH_TOKEN_B64, then a local FEAGI's token)",
     )
     parser.add_argument(
         "--cortical_input",
@@ -4040,12 +4189,23 @@ def main():
         ),
     )
     parser.add_argument(
+        "--vision",
+        choices=("auto", "simple", "segmented", "none"),
+        default="auto",
+        help=(
+            "How the robot's cameras are sent. simple: one area each. segmented: "
+            "3x3 areas. none: no cameras, for example when a webcam is the eye. "
+            "auto: what the brain has, or segmented (default)"
+        ),
+    )
+    parser.add_argument(
         "--vision-rate-hz",
         type=float,
-        default=60.0,
+        default=None,
         help=(
-            "Maximum FEAGI vision publish rate in Hz. Motor/IMU processing "
-            "continues at the main-loop rate. Must be > 0."
+            "Most camera pictures to send per second. Motor/IMU processing "
+            "continues at the main-loop rate. Must be > 0. (default: the model's "
+            "vision_rate_hz, or 60)"
         ),
     )
     # FEAGI lifecycle recovery (genome reload / FEAGI restart / network drop).
@@ -4119,6 +4279,23 @@ def main():
     )
     args = parser.parse_args()
 
+    if args.agent_id is None:
+        model_name = os.path.splitext(os.path.basename(args.model_xml))[0]
+        args.agent_id = make_agent_id(f"mujoco_{model_name}")
+    if None in (
+        args.feagi_zmq_motor_port,
+        args.feagi_zmq_registration_port,
+        args.feagi_zmq_sensory_port,
+    ):
+        try:
+            ports = fetch_zmq_ports(args.ip, args.port)
+        except FeagiNotFound as exc:
+            logger.error("%s", exc)
+            return 1
+        args.feagi_zmq_motor_port = pick(args.feagi_zmq_motor_port, ports["motor"])
+        args.feagi_zmq_registration_port = pick(args.feagi_zmq_registration_port, ports["registration"])
+        args.feagi_zmq_sensory_port = pick(args.feagi_zmq_sensory_port, ports["sensory"])
+
     logger.info("[START] Generic MuJoCo Controller (FEAGI Python SDK)")
     logger.info("[SRC] %s", os.path.abspath(__file__))
     runtime_controller_version = os.path.basename(
@@ -4147,6 +4324,10 @@ def main():
     logger.info(f"[AGENT] {args.agent_id}")
     logger.info(f"[GAIN] Motor Gain: {args.motor_gain}x")
     name_translator = _load_mujoco_name_translator(args.model_xml)
+    if args.vision_rate_hz is None:
+        args.vision_rate_hz = float(
+            _read_mapping_key(name_translator.mapping_path, "vision_rate_hz", 60.0)
+        )
     if not args.auth_token_b64:
         raise RuntimeError(
             "Missing auth token. Provide --auth-token-b64 or set FEAGI_AUTH_TOKEN_B64."
@@ -4185,7 +4366,7 @@ def main():
         len(joint_limit_guards),
     )
 
-    introspection_server: Optional[MujocoIntrospectionServer] = None
+    introspection_server: Optional[Any] = None
     introspection_step_lock = threading.Lock()
     resolved_introspection_port = args.mcp_introspection_port
     if resolved_introspection_port is None:
@@ -4203,7 +4384,9 @@ def main():
     resolved_introspection_host = args.mcp_introspection_host or os.environ.get(
         "MUJOCO_MCP_INTROSPECTION_HOST"
     ) or "127.0.0.1"
-    if resolved_introspection_port:
+    if resolved_introspection_port and MujocoIntrospectionServer is None:
+        logger.warning("[MCP-INTROSPECTION] Disabled: mcp_introspection.py is missing.")
+    elif resolved_introspection_port:
         try:
             introspection_server = MujocoIntrospectionServer(
                 model=model,
@@ -4223,6 +4406,16 @@ def main():
         model,
         name_translator,
     )
+    vision_layouts = _choose_vision_layouts(args, vision_units, name_translator.mapping_path)
+    if args.vision == "none":
+        vision_units, selected_vision_cameras = [], []
+    elif vision_layouts:
+        vision_units = [
+            (modality, *vision_layouts[group].picture_size, channels, unit, group)
+            if group in vision_layouts
+            else (modality, width, height, channels, unit, group)
+            for modality, width, height, channels, unit, group in vision_units
+        ]
     # Configure brain_output before registering motors. ServoMotor.register()
     # triggers brain_output._init_cache(), which requires agent_id to be set.
     logger.info(
@@ -4256,6 +4449,18 @@ def main():
         model_load_path,
         name_translator=name_translator,
     )
+    # By default every joint and actuator also becomes a sensor area (position,
+    # velocity, force). A simple robot can turn that off.
+    joint_sensors = (
+        _read_mapping_key(name_translator.mapping_path, "joint_sensors", True) is not False
+    )
+    if not joint_sensors:
+        logger.info("[SENSORS] Off for this model (joint_sensors is false).")
+        sensor_registration_map, runtime_sensor_channels = {}, []
+        raw_imu_runtime_by_site, smart_imu_runtime_by_sensor = (
+            type(raw_imu_runtime_by_site)(),
+            type(smart_imu_runtime_by_sensor)(),
+        )
     supported_scalar_sensor_units = {"Proximity", "Servo", "Shock", "MiscData"}
     supported_imu_sensor_units = {"RawIMU", "SmartIMU"}
     supported_sensor_units = supported_scalar_sensor_units | supported_imu_sensor_units
@@ -4378,7 +4583,7 @@ def main():
         runtime_sensor_channels,
         group_channel_metadata,
     )
-    if "Servo" not in sensor_registration_map:
+    if joint_sensors and "Servo" not in sensor_registration_map:
         _append_legacy_per_joint_servo_registrations(
             model,
             sensor_registration_map,
@@ -4485,9 +4690,12 @@ def main():
                         name_translator.get_vision_peripheral_resolution()
                     )
                 vision_groups = brain_output.register_vision_groups(
-                    vision_units,
+                    [unit for unit in vision_units if unit[5] not in vision_layouts],
                     peripheral_resolution=peripheral_resolution,
                 )
+                for group, layout in vision_layouts.items():
+                    vision_areas.register(brain_output, group, layout)
+                    vision_groups.append(group)
                 logger.info(
                     "[VISION] Registered %d vision cache group(s): %s",
                     len(vision_groups),
@@ -4692,10 +4900,22 @@ def main():
                     sensor_cache_channel_layout.append(
                         (unit_key, composite_group, channel_index, channel)
                     )
+            # Wheels and servos have a different number of levels, and the SDK
+            # takes one number per call.
             brain_output.register_motor_groups(
-                group_channels,
+                {
+                    group: {**channels, "rotary_motor": []}
+                    for group, channels in group_channels.items()
+                },
                 z_neuron_resolution=10,
             )
+            rotary_levels = _read_rotary_levels(args)
+            for group, channels in group_channels.items():
+                if channels.get("rotary_motor"):
+                    brain_output.register_motor_groups(
+                        {group: {"rotary_motor": channels["rotary_motor"]}},
+                        z_neuron_resolution=rotary_levels.get(group, ROTARY_LEVELS),
+                    )
             reserved_motor_groups: set[int] = set()
             if pointer_cfg is not None:
                 reserved_motor_groups.add(int(pointer_cfg.group))
@@ -5002,8 +5222,11 @@ def main():
         window_group_stats: dict[int, dict[str, float]] = {}
         runtime_unsupported_unit_write_failures: dict[str, int] = {}
         vision_renderer = None
+        vision_sizes = {unit[5]: (int(unit[1]), int(unit[2])) for unit in vision_units}
         if vision_units and selected_vision_cameras:
-            _modality, vision_width, vision_height, _channels, _unit, _group = vision_units[0]
+            # One renderer serves every camera. Each picture is scaled to its area.
+            vision_width = max(width for width, _height in vision_sizes.values())
+            vision_height = max(height for _width, height in vision_sizes.values())
             try:
                 vision_renderer = mujoco.Renderer(
                     model,
@@ -5110,7 +5333,7 @@ def main():
                         )
 
                 if feagi_receive_error is None:
-                    motor_snapshot = getattr(brain_output, "_motor_data", {}) or {}
+                    motor_snapshot = _read_motor_snapshot(brain_output)
                     if isinstance(motor_snapshot, dict):
                         # Log only on snapshot changes to avoid spam.
                         changed = {}
@@ -5170,11 +5393,16 @@ def main():
                         # deliberately skips per-output SDK callbacks, so
                         # motor.get_angle()/get_speed() never advance; the snapshot
                         # is the authoritative source for every registered channel.
+                        unit_key = (
+                            "rotary_motor"
+                            if isinstance(motor, RotaryMotor)
+                            else "positional_servo"
+                        )
                         snap_abs = motor_snapshot.get(
-                            f"{group_id}:{channel_index}:absolute"
+                            f"{unit_key}:{group_id}:{channel_index}:absolute"
                         )
                         snap_inc = motor_snapshot.get(
-                            f"{group_id}:{channel_index}:incremental"
+                            f"{unit_key}:{group_id}:{channel_index}:incremental"
                         )
                         snap_value = snap_abs if snap_abs is not None else snap_inc
                         snap_mode = "absolute" if snap_abs is not None else (
@@ -5229,6 +5457,11 @@ def main():
                             # RotaryMotor decodes a signed speed in [-1, 1].
                             if snap_value is not None:
                                 speed = _clamp(float(snap_value), -1.0, 1.0)
+                                motor._held_speed = speed
+                                motor._held_until = time.monotonic() + ROTARY_HOLD_S
+                            elif time.monotonic() < getattr(motor, "_held_until", 0.0):
+                                # Between two FEAGI frames, not silence.
+                                speed = motor._held_speed
                             else:
                                 speed = 0.0
                             norm_cmd = speed
@@ -5365,7 +5598,9 @@ def main():
                             vision_frame = None
                             try:
                                 vision_renderer.update_scene(data, camera=int(camera_index))
-                                vision_frame = vision_renderer.render()
+                                vision_frame = _resize_nearest(
+                                    vision_renderer.render(), *vision_sizes[group_index]
+                                )
                             except Exception as vision_frame_error:
                                 if frame_number % 240 == 0:
                                     logger.warning(

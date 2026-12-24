@@ -1,314 +1,115 @@
-import time
-import threading
+#!/usr/bin/env python
+"""
+Copyright 2016-2025 Neuraville Inc. All Rights Reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+==============================================================================
+
+Ryze Tello drone over its own Wi-Fi.
+
+Switches: 0 take off, 1 land, 2 flip forward, 3 flip back, 4 flip right, 5 flip left,
+6 emergency: the motors stop at once and the drone falls.
+Wheels: 0 right and left, 1 forward and back, 2 up and down, 3 turn right and left.
+The drone lands when you stop this program.
+"""
+import argparse
+import logging
+
 from djitellopy import Tello
-from version import __version__
-from feagi_connector import retina
-from feagi_connector import sensors
-from feagi_connector import actuators
-from feagi_connector import pns_gateway as pns
-from feagi_connector import feagi_interface as FEAGI
 
-previous_frame_data = dict()
-flag = False
-camera_data = {"vision": []}
-speed = {'0': 50}
-FEAGI.validate_requirements('requirements.txt')  # you should get it from the boilerplate generator
+from feagi_device import FeagiDevice, add_arguments, start_logging
+
+TAKE_OFF, LAND, EMERGENCY = 0, 1, 6
+FLIPS = {2: "f", 3: "b", 4: "r", 5: "l"}
+FLIP_BATTERY = 50  # the drone refuses to flip below this
+MAX_HEIGHT_CM = 400
+ACC_RANGE = 2000.0  # cm/s2, 2 g
 
 
+class Pilot:
+    def __init__(self, tello: Tello, speed: int) -> None:
+        self.tello, self.speed = tello, speed
+        self.flying, self.moving = False, False
 
-def get_battery(full_data):
-    """
-    full data should be a raw data of get_current_state().
-    This will return the battery using the raw full data
-    """
-    return full_data['bat']
-
-
-def get_ultrasonic(full_data):
-    """
-    full data should be a raw data of get_current_state().
-    This will return the battery using the raw full data
-    """
-    if full_data['tof'] > 400:
-        full_data['tof'] = 400
-    return full_data['tof']  # convert to meter unit
-
-
-def get_gyro(full_data):
-    """
-        full data should be a raw data of get_current_state().
-        This function will return gyro data only.
-        This gyro is 3 axis gyro.
-    """
-    try:
-        return {'0': [full_data['pitch'], full_data['roll'], full_data['yaw']]}
-    except Exception as e:
-        print("ERROR STARTS WITH: ", e)
-
-
-def get_accelerator(full_data):
-    """
-    full data should be a raw data of get_current_state().
-    This function will return acc data only.
-    """
-    try:
-        return {'0': [full_data['agx'], full_data['agy'], full_data['agz']]}
-    except Exception as e:
-        print("ERROR STARTS WITH: ", e)
-
-
-def return_resolution(data):
-    """
-    try return_resolution(tello.get_frame_read()) in your main.
-    data should be `tello.get_frame_read()`
-    this will return height and width. Update your config with this numbers as well
-    """
-    frame_read = data
-    height, width, _ = frame_read.frame.shape
-    return height, width
-
-def misc_control(self, data, battery_level):
-    global flag
-    if data == 0:
-        print("flag: ", flag)
-        try:
-            if flag == False:
-                print("takeoff!")
-                self.send_command_without_return("takeoff")
-                flag = True
-        except Exception as e:
-            print("ERROR AT: ", e)
-    if data == 1:
-        print("flag: ", flag)
-        if flag:
-            print("landed!")
-            self.send_command_without_return("land")
-            flag = False
-    if data == 2:
-        try:
-            if battery_level >= 50:
-                self.send_command_without_return("flip {}".format("f"))
+    def trick(self, number: int, battery: float) -> None:
+        if number == EMERGENCY:
+            logging.warning("Emergency stop")
+            self.tello.send_command_without_return("emergency")
+            self.flying = False
+        elif number == TAKE_OFF and not self.flying:
+            self.tello.send_command_without_return("takeoff")
+            self.flying = True
+        elif number == LAND:
+            self.land()
+        elif number in FLIPS and self.flying:
+            if battery >= FLIP_BATTERY:
+                self.tello.send_command_without_return(f"flip {FLIPS[number]}")
             else:
-                print(
-                    "ERROR! The battery is low. It must be at least above than 51% to be able to "
-                    "flip")
-        except Exception as e:
-            print("Error at: ", e)
-    if data == 3:
-        try:
-            if battery_level >= 50:
-                self.send_command_without_return("flip {}".format("b"))
-            else:
-                print(
-                    "ERROR! The battery is low. It must be at least above than 51% to be able to "
-                    "flip")
-        except Exception as e:
-            print("Error at: ", e)
-    if data == 4:
-        try:
-            if battery_level >= 50:
-                self.send_command_without_return("flip {}".format("r"))
-            else:
-                print(
-                    "ERROR! The battery is low. It must be at least above than 51% to be able to "
-                    "flip")
-        except Exception as e:
-            print("Error at: ", e)
-    if data == 5:
-        try:
-            if battery_level >= 50:
-                self.send_command_without_return("flip {}".format("l"))
-            else:
-                print(
-                    "ERROR! The battery is low. It must be at least above than 51% to be able to "
-                    "flip")
-        except Exception as e:
-            print("Error at: ", e)
+                logging.info("Not flipping: the battery is at %d%%", battery)
+
+    def steer(self, speeds) -> None:
+        move = [round(speeds[i] * self.speed) for i in range(4)]
+        if self.flying and (any(move) or self.moving):
+            self.tello.send_rc_control(*move)
+            self.moving = any(move)
+
+    def land(self) -> None:
+        if self.flying:
+            self.tello.send_command_without_return("land")
+            self.flying = False
 
 
-def full_frame(self):
-    frame_read = self.get_frame_read()
-    return frame_read.frame
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Connect a Tello drone to FEAGI")
+    parser.add_argument("--speed", type=int, default=50, choices=range(10, 101), metavar="10-100",
+                        help="Top speed in percent (default: 50)")
+    add_arguments(parser)
+    args = parser.parse_args()
+    start_logging(args)
 
-
-def start_camera(self):
-    """
-    self as instantiation only
-    """
-    self.streamon()
-
-
-def navigate_to_xyz(self, x=0, y=0, z=0, s=0):
-    cmd = 'go {} {} {} {}'.format(x, y, z, s)
-    self.send_command_without_return(cmd)
-
-
-def get_motion_vector(direction, magnitude):
-    if direction == "move_left":
-        return (0, 100 * magnitude, 0)
-    elif direction == "move_right":
-        return (0, -100 * magnitude, 0)
-    elif direction == "move_up":
-        return (0, 0, 100 * magnitude)
-    elif direction == "move_down":
-        return (0, 0, -100 * magnitude)
-    elif direction == "move_forward":
-        return (100 * magnitude, 0, 0)
-    elif direction == "move_backward":
-        return (-100 * magnitude, 0, 0)
-    return (0, 0, 0)
-
-
-def process_motion_control(data, index, tello, speed):
-    if not data.get('motion_control', {}).get(int(index)):
-        return
-
-    total_x = total_y = total_z = 0
-    motions = data['motion_control'][int(index)]
-
-    for direction, value in motions.items():
-        if 'yaw' in direction:
-            cmd = "cw" if direction == "yaw_left" else "ccw"
-            tello.send_command_without_return(f"{cmd} {int(value) * 100}")
-            continue
-
-        x, y, z = get_motion_vector(direction, value)
-        total_x += x
-        total_y += y
-        total_z += z
-
-    if any((total_x, total_y, total_z)):
-        navigate_to_xyz(tello, total_x, total_y, total_z, speed['0'])
-
-
-def action(obtained_signals):
-    global speed
-    recieve_emergency_stop = actuators.check_emergency_stop(obtained_signals)
-    if recieve_emergency_stop:
-        tello.send_command_without_return("emergency")  # STOP EVERYTHING IMMEDIATELY
-    recieve_motion_control_data = actuators.get_motion_control_data(obtained_signals)
-    recieve_speed_data = actuators.check_new_speed(obtained_signals)
-    if recieve_speed_data:
-        for i in recieve_speed_data:
-            speed['0'] = recieve_speed_data[i]
-
-    if recieve_motion_control_data:
-        for index in capabilities['output']['motion_control']:
-            process_motion_control(recieve_motion_control_data, index, tello, speed)
-
-    if 'misc' in obtained_signals:
-        for i in obtained_signals['misc']:
-            misc_control(tello, i, battery)
-    if 'navigation' in obtained_signals:
-        if obtained_signals['navigation']:
-            try:
-                data0 = obtained_signals['navigation'][0] * 10
-            except Exception as e:
-                data0 = 0
-            try:
-                data1 = obtained_signals['navigation'][1] * 10
-            except Exception as e:
-                data1 = 0
-            try:
-                data2 = obtained_signals['navigation'][2] * 10
-            except Exception as e:
-                data2 = 0
-            try:
-                speed = obtained_signals['speed'][0] * 10
-            except Exception as e:
-                speed = 0
-            navigate_to_xyz(tello, data0, data1, data2, speed)
-
-
-if __name__ == '__main__':
-    runtime_data = dict()
-    config = FEAGI.build_up_from_configuration()
-    feagi_settings = config['feagi_settings'].copy()
-    agent_settings = config['agent_settings'].copy()
-    default_capabilities = config['default_capabilities'].copy()
-    message_to_feagi = config['message_to_feagi'].copy()
-    capabilities = config['capabilities'].copy()
-
-    actuators.start_generic_opu(capabilities)
-
-    # # # FEAGI registration # # # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    # - - - - - - - - - - - - - - - - - - #
-    feagi_settings, runtime_data, api_address, feagi_ipu_channel, feagi_opu_channel = \
-        FEAGI.connect_to_feagi(feagi_settings, runtime_data, agent_settings, capabilities,
-                               __version__)
-    # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-
-    # # # # # # # # # # # # Variables/Dictionaries section # # # # # # # # # # # # # # # - - - -
-    # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - #
-    msg_counter = 0
-    flag_counter = 0
-    checkpoint_total = 5
-    flying_flag = False
-    rgb = dict()
-    rgb['camera'] = dict()
-    # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    # - - - # Initializer section
+    device = FeagiDevice("tello", args)
+    tricks = device.switches(7)
+    sticks = device.wheels(4)
+    camera = device.camera()
+    motion = device.motion(ACC_RANGE, 180)
+    height = device.levels("Proximity", 1)
+    battery = device.gauges(1)
+    logging.info("Connecting to the drone. Join its Wi-Fi first.")
     tello = Tello()
-    # - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-    # - - - #
-    print("Connecting with Tello drone...")
     tello.connect()
-    print("Connected with Tello drone.")
-    start_camera(tello)
+    tello.streamon()
+    pilot, shown = Pilot(tello, args.speed), None
+    try:
+        with device:
+            pictures = tello.get_frame_read()
+            while device.tick():
+                state = tello.get_current_state()
+                if state:
+                    motion.write(acc=(state["agx"], state["agy"], state["agz"]),
+                                 gyro=(state["pitch"], state["roll"], state["yaw"]))
+                    height.write_range(0, state["tof"], 0, MAX_HEIGHT_CM)
+                    battery.write_range(0, state["bat"], 0, 100)
+                for number in tricks.pressed():
+                    pilot.trick(number, state.get("bat", 0))
+                pilot.steer(sticks.read())
+                frame = pictures.frame
+                if frame is not None and frame is not shown:
+                    shown = frame
+                    camera.write(frame)
+    finally:
+        pilot.land()
+        tello.end()
 
-    # overwrite manual
-    threading.Thread(target=retina.vision_progress, args=(default_capabilities, feagi_settings, camera_data,), daemon=True).start()
 
-    while True:
-        try:
-            message_from_feagi = pns.message_from_feagi
-            if message_from_feagi:
-                obtained_signals = pns.obtain_opu_data(message_from_feagi)
-                action(obtained_signals)
-
-            # Gather all data from the robot to prepare for FEAGI
-            data = tello.get_current_state()
-            gyro = get_gyro(data)
-            acc = get_accelerator(data)
-            sonar = get_ultrasonic(data)
-            battery = get_battery(data)
-            raw_frame = full_frame(tello)
-            camera_data['vision'] = raw_frame
-            # Post image into vision
-            previous_frame_data, rgb, default_capabilities = retina.process_visual_stimuli(
-                raw_frame,
-                default_capabilities,
-                previous_frame_data,
-                rgb, capabilities)
-
-            # INSERT SENSORS INTO the FEAGI DATA SECTION BEGIN
-            message_to_feagi = pns.generate_feagi_data(rgb,message_to_feagi)
-            # Add gyro data into feagi data
-            if gyro:
-                message_to_feagi = sensors.create_data_for_feagi('gyro', capabilities, message_to_feagi, gyro,
-                                                                 symmetric=True)
-
-            # Add battery data into feagi data
-            if battery:
-                message_to_feagi = sensors.create_data_for_feagi('battery', capabilities, message_to_feagi,
-                                                                 battery, symmetric=False)
-
-            # Add accelerator data into feagi data
-            if acc:
-                message_to_feagi = sensors.create_data_for_feagi('accelerometer', capabilities, message_to_feagi,
-                                                                 acc, symmetric=True,
-                                                                 measure_enable=True)
-
-            # Add sonar data into feagi data. Leveraging the same process as ultrasonic.
-            if sonar:
-                message_to_feagi = sensors.create_data_for_feagi('proximity', capabilities, message_to_feagi,
-                                                                 sonar, symmetric=True,
-                                                                 measure_enable=True)
-            # Sending data to FEAGI
-            pns.signals_to_feagi(message_to_feagi, feagi_ipu_channel, agent_settings, feagi_settings)
-            message_to_feagi.clear()
-            time.sleep(feagi_settings['feagi_burst_speed'])
-        except KeyboardInterrupt as ke:
-            print("ERROR: ", ke)
-            tello.end()
-            break
+if __name__ == "__main__":
+    main()

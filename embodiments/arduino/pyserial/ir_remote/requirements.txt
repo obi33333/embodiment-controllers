@@ -1,1 +1,3 @@
-feagi_connector>=0.0.34
+feagi-core>=2.6.29
+numpy>=1.26
+pyserial>=3.5

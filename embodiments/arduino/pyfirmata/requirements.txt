@@ -1,2 +1,4 @@
-pyfirmata
-feagi-connector>=0.0.17
+feagi-core>=2.6.29
+numpy>=1.26
+pyfirmata>=1.1
+pyserial>=3.5

@@ -1,0 +1,6 @@
+feagi-core>=2.6.29
+numpy>=1.26
+Adafruit-PCA9685
+rpi_ws281x
+RPi.GPIO
+opencv-python>=4.10

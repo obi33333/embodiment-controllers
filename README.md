@@ -26,11 +26,12 @@ This repository is organized into the following areas:
 
 Real-world hardware platforms organized by manufacturer:
 
-- **Robots**: Petoi (Bittle), Elephant Robotics (MyCobot), Digital Dream Labs (Cozmo), Freenove, uFactory (Lite 6), Neuromaker (Hand 2)
+- **Robots**: Petoi (Bittle), Elephant Robotics (MyCobot), Freenove, Furhat Robotics (Misty), uFactory (Lite 6), Neuromaker (Hand 2)
 - **Microcontrollers**: Arduino, ESP32, Raspberry Pi, Micro:bit
 - **BCI**: Interaxon
 - **Sensors**: Hokuyo LiDAR
 - **Drones**: Ryze (Tello)
+- **Not updated**: Digital Dream Labs (Cozmo) still needs the retired `feagi_connector` library
 - **Other**: Elecfreaks (Cutebot), Neuraville (audio, video, webcam), Keystudio
 
 ### Middleware (`/middleware`)
@@ -91,7 +92,7 @@ Virtual environments for development and testing:
    # Remote FEAGI
    python controller.py --ip 192.168.1.100 --port 8000
    ```
-   MuJoCo and some controllers require additional arguments (e.g. `--feagi-zmq-motor-port`, `--model_xml`). See each controller's `README.md` for details.
+   Some controllers need more, such as `--robot <address>`: `python controller.py --help`. See each controller's `README.md` for details.
 
 ---
 
@@ -154,6 +155,8 @@ embodiment-controllers/
 │   ├── gazebo/
 │   ├── webots/
 │   └── blender/
+├── common/              # Shared code, copied into each controller by sync.py
+├── tests/               # Pretend devices, and what each controller must do with them
 ├── docs/
 │   └── create_controller.md
 ├── CONTROLLER_STANDARD.md    # Technical requirements

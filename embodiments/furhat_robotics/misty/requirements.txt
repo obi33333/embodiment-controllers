@@ -1,3 +1,5 @@
-feagi-connector>=0.0.17
-opencv-python>=4.0.0,<5.0.0
-websocket-client==1.8.0
+feagi-core>=2.6.29
+numpy>=1.26
+opencv-python>=4.10
+requests>=2.31
+websocket-client>=1.8

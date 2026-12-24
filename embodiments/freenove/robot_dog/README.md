@@ -1,31 +1,36 @@
-# Robot dog's functions in Python
-## Classes in controller.py
-There are six classes:
-1. LED class
-2. Ultrasonic class
-3. Buzzer class
-4. ADS7830(Battery reader) class
-5. IMU class
-6. Servo class
+# Freenove robot dog
 
-Each class has their own functions. There is a multiple functions. Few of them are very similar as 4WD functions yet there's a huge difference on hardware side. 
+The dog, assembled, with I2C and the camera switched on (`sudo raspi-config`). Run this on its Raspberry Pi. **Not tried on a real dog yet**: lift it for the first run.
 
-## Controller.py
-Controller.py allows you to control the buzzer, led, servo. You will be able to obtain the data from IMU, battery reader, and HC-SR04.
+## Set up
 
-## Servos on the robot dog
+FEAGI must be running first. In this folder:
 
-The full map of servos:
+```bash
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install -r requirements.txt
 ```
-head(degree) (HEAD)
-FL1(degree), FL2(degree), FL3(degree) #Front left
-RL1(degree), RL2(degree), RL3(degree) #Rear left
-FR1(degree), FR2(degree), FR3(degree) #Front right
-RR1(degree), RR2(degree), RR3(degree) #Rear right
+
+## Run
+
+```bash
+sudo venv/bin/python controller.py
 ```
-The degree on the servo can move from 0 to 180 degree. It's mechanically limited to 180 degree only. The code is implemented to keep it between 0 to 180 degree. If it's more than 180 degree or less than 0 degree, it will be prevented by the code. 
 
+`python controller.py --help` shows every setting. FEAGI on another computer: `--ip <address> --port 8000`.
 
+Freenove's guide shows which output moves which joint.
 
-![image](https://user-images.githubusercontent.com/65916520/127222119-cf8c231f-684c-4797-9098-c85750a9f6fb.png)
+The first run adds these areas to the brain. In a servo or sensor column, the first voxel is the
+highest value. In a wheel column, the first voxel is full speed forward and the last full speed back.
+Ctrl+C stops it.
 
+## What the brain controls
+
+- 16 servos: outputs 0 to 15 of the servo board, 18 to 162 degrees
+- Eight lights
+
+## What the brain senses
+
+- Camera, and distance up to 3 m

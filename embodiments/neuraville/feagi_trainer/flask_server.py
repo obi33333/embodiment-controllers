@@ -220,7 +220,7 @@ def index():
                 }
 
                 updateContent();  // Initial load
-                setInterval(updateContent, 10);  // Refetch frequency
+                setInterval(updateContent, 250);  // Refetch frequency
 
                 function formatTime(seconds) {
                     const hours = Math.floor(seconds / 3600);
@@ -362,6 +362,7 @@ def gen(use_raw=True):
                 yield (
                     b"--frame\r\n" b"Content-Type: image/jpeg\r\n\r\n" + frame + b"\r\n"
                 )
+        time.sleep(0.05)
 
 
 # Update static config data
@@ -385,7 +386,7 @@ def apply_settings():
     try:
         data = request.get_json()
         update_latest_static(data)
-        return jsonify({"status": "success", "settings": latest_static.dict()})
+        return jsonify({"status": "success", "settings": latest_static.model_dump()})
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 400
 
@@ -405,23 +406,26 @@ def raw_frame_feed():
 # Fetch latest image ID and any FEAGI recognition ID
 @app.route("/latest_ids")
 def latest_ids():
-    return jsonify(latest_static.dict())
+    return jsonify(latest_static.model_dump())
 
 
 # Reset timer and data
 @app.route("/reset_timer_and_data")
 def reset_timer_and_data():
-    latest_static = empty_latest_static
+    global start_time
     start_time = time.time()
+    # the settings stay as they are
+    update_latest_static({"correct_count": 0, "incorrect_count": 0, "no_reply_count": 0,
+                          "image_id": "", "feagi_image_id": ""})
     return jsonify(
         {
             "status": "success",
             "start_time": start_time,
-            "reset_data": latest_static.dict(),
+            "reset_data": latest_static.model_dump(),
         }
     )
 
 
 # Initalize Flask server
-def start_app():
-    app.run(host="0.0.0.0", port=4001, debug=False, use_reloader=False)
+def start_app(port=4001):
+    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)

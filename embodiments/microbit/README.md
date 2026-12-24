@@ -40,7 +40,8 @@ cp firmware.hex /Volumes/MICROBIT/
 ### Connect to FEAGI (Phase 3)
 ```bash
 cd agent
-python agent.py --device "FEAGI-microbit"
+pip install -r requirements.txt
+python agent.py --name FEAGI-microbit
 ```
 
 ## Architecture
@@ -102,7 +103,7 @@ microbit/
     src/
     Cargo.toml
     build-firmware.sh
-  agent/             # Python BLE bridge (coming)
+  agent/             # Python BLE bridge
     agent.py
   README.md          # This file
 ```

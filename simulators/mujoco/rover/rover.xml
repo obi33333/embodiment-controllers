@@ -1,0 +1,60 @@
+<mujoco model="rover">
+  <!-- A small four-wheeled robot with a camera, for the "Drive Toward Light"
+       example. Motors 1 and 2 are on the left, 3 and 4 on the right. In the
+       viewer, double-click the lamp and drag it with Ctrl + right mouse button. -->
+  <compiler angle="degree"/>
+  <option timestep="0.01" integrator="implicitfast"/>
+  <visual>
+    <headlight ambient="0.12 0.12 0.12" diffuse="0.12 0.12 0.12" specular="0 0 0"/>
+    <global offwidth="640" offheight="480"/>
+  </visual>
+  <asset>
+    <texture name="sky" type="skybox" builtin="flat" rgb1="0.02 0.02 0.02" rgb2="0.02 0.02 0.02" width="64" height="64"/>
+    <texture name="tiles" type="2d" builtin="checker" rgb1="0.10 0.10 0.10" rgb2="0.16 0.16 0.16" width="256" height="256"/>
+    <material name="floor" texture="tiles" texrepeat="12 12"/>
+    <material name="lamp" rgba="1 1 1 1" emission="1"/>
+  </asset>
+  <default>
+    <default class="wheel">
+      <joint type="hinge" axis="0 1 0" damping="0.01" armature="0.002"/>
+      <geom type="cylinder" size="0.06 0.02" euler="90 0 0" mass="0.15" rgba="0.35 0.35 0.35 1" friction="0.6 0.005 0.0001"/>
+      <!-- control 1 = 8 rad/s forward, about half a metre per second -->
+      <velocity kv="12" gear="0.125"/>
+    </default>
+  </default>
+  <worldbody>
+    <light pos="0 0 4" dir="0 0 -1" diffuse="0.25 0.25 0.25" specular="0 0 0" castshadow="false"/>
+    <geom name="ground" type="plane" size="12 12 0.1" material="floor" friction="0.6 0.005 0.0001"/>
+    <body name="lamp" mocap="true" pos="3 1.2 0.35">
+      <geom type="sphere" size="0.25" material="lamp" contype="0" conaffinity="0"/>
+    </body>
+    <body name="chassis" pos="0 0 0.08">
+      <freejoint name="root"/>
+      <geom type="box" size="0.16 0.09 0.03" mass="1.5" rgba="0.6 0.6 0.6 1"/>
+      <geom type="box" size="0.02 0.03 0.02" pos="0.15 0 0.05" mass="0.05" rgba="0.2 0.2 0.2 1"/>
+      <camera name="front" pos="0.18 0 0.05" xyaxes="0 -1 0 0 0 1" fovy="75"/>
+      <body name="wheel_front_left" pos="0.11 0.115 -0.02">
+        <joint name="wheel_front_left" class="wheel"/>
+        <geom class="wheel"/>
+      </body>
+      <body name="wheel_back_left" pos="-0.11 0.115 -0.02">
+        <joint name="wheel_back_left" class="wheel"/>
+        <geom class="wheel"/>
+      </body>
+      <body name="wheel_front_right" pos="0.11 -0.115 -0.02">
+        <joint name="wheel_front_right" class="wheel"/>
+        <geom class="wheel"/>
+      </body>
+      <body name="wheel_back_right" pos="-0.11 -0.115 -0.02">
+        <joint name="wheel_back_right" class="wheel"/>
+        <geom class="wheel"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <velocity name="motor_1_front_left" joint="wheel_front_left" class="wheel"/>
+    <velocity name="motor_2_back_left" joint="wheel_back_left" class="wheel"/>
+    <velocity name="motor_3_front_right" joint="wheel_front_right" class="wheel"/>
+    <velocity name="motor_4_back_right" joint="wheel_back_right" class="wheel"/>
+  </actuator>
+</mujoco>

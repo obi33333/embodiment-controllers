@@ -1,7 +1,6 @@
-zmq
-feagi-connector>=0.0.17
+feagi-core>=2.6.29
+numpy>=1.26
 rpi_ws281x
 RPi.GPIO
 smbus
-lz4
-websockets
+opencv-python>=4.10

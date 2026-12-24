@@ -1,13 +1,15 @@
 # Requirements:
 - Raspberry Pi OS (32-bit), minimum 8 GB, with legacy camera support enabled.
 
+> Since version 0.1.0 it uses the current FEAGI library. Run `setup.sh` once instead of `--setup true`.
+
 # Shortest and fastest steps:
 Assuming you already have legacy camera enabled, Raspbian OS 32-bit desktop installed, and have 
 pip3/Python3 installed, follow these steps:
 
 1. Run the following command to set up for the first time:
 ```
-   sudo python3 -m feagi_connector_freenove --ip <ip> --setup true
+   sudo python3 -m feagi_connector_freenove --ip <ip>
 ```
 If you have already run the setup, use this command instead:
 ```
@@ -69,7 +71,7 @@ It will ask you to reboot due to enabling legacy camera support. Press OK to use
 
 14) Run the following command to set up for the first time:
 ```
-   python3 -m feagi_connector_freenove --ip <url/ip> --setup true
+   python3 -m feagi_connector_freenove --ip <url/ip>
 ```
 If you have already run the setup, use this command instead:
 ```
