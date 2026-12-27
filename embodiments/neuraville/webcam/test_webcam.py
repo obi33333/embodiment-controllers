@@ -34,6 +34,16 @@ def test_finds_simple_vision_of_the_right_camera():
     assert find_vision(brain, 2) is None
 
 
+def test_with_both_kinds_the_wired_one_wins():
+    simple_id, simple = area(b"img", 0, 0, (64, 64, 3))
+    parts = segmented(0, (128, 128, 3), (32, 32, 1))
+    brain = {simple_id: simple, **parts}
+    assert find_vision(brain, 0).mode == "simple"
+    assert find_vision(brain, 0, wired=[list(parts)[2]]).mode == "segmented"
+    assert find_vision(brain, 0, wired=[simple_id, list(parts)[2]]).mode == "simple"
+    assert find_vision(brain, 1, wired=[simple_id]) is None
+
+
 def test_finds_the_real_sizes_of_segmented_vision():
     brain = segmented(0, (128, 128, 3), (16, 16, 3))
     assert find_vision(brain, 0) == Vision("segmented", (128, 128, 3), (16, 16, 3))

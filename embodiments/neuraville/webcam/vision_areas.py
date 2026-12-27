@@ -9,7 +9,7 @@ import base64
 import json
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Collection, Dict, Optional, Tuple
 
 GROUP_BYTE = 6          # area ID: b"i" + type[3] + settings[2] + group + 0
 SEGMENT_BYTE = 4        # its high half is the part of a segmented unit
@@ -46,14 +46,28 @@ def new_simple(side: int) -> Vision:
     return Vision("simple", (side, side, 3))
 
 
-def fetch_geometry(host: str, port: int, timeout_s: float = 10.0) -> Dict[str, Any]:
-    url = f"http://{host}:{port}/v1/cortical_area/cortical_area/geometry"
-    with urllib.request.urlopen(url, timeout=timeout_s) as reply:
+def fetch(host: str, port: int, path: str, timeout_s: float = 10.0) -> Dict[str, Any]:
+    with urllib.request.urlopen(f"http://{host}:{port}/v1/{path}", timeout=timeout_s) as reply:
         return json.load(reply)
 
 
-def find_vision(geometry: Dict[str, Any], group: int) -> Optional[Vision]:
-    """The vision this brain has for camera number ``group``, or None."""
+def fetch_geometry(host: str, port: int) -> Dict[str, Any]:
+    return fetch(host, port, "cortical_area/cortical_area/geometry")
+
+
+def fetch_wired(host: str, port: int) -> Dict[str, Any]:
+    """The areas that lead somewhere, by ID."""
+    return fetch(host, port, "cortical_area/cortical_map_detailed")
+
+
+def find_vision(geometry: Dict[str, Any], group: int,
+                wired: Collection[str] = ()) -> Optional[Vision]:
+    """The vision this brain has for camera number ``group``, or None.
+
+    A brain can have both kinds. The one that is wired to something wins, then simple.
+    """
+    simple: Optional[Vision] = None
+    simple_wired = segments_wired = False
     segments: Dict[int, Shape] = {}
     for area_id, area in geometry.items():
         try:
@@ -64,11 +78,13 @@ def find_vision(geometry: Dict[str, Any], group: int) -> Optional[Vision]:
             continue
         width, height, depth = (int(n) for n in area["cortical_dimensions"])
         if raw[:4] == b"iimg":
-            return Vision("simple", (width, height, depth))
+            simple = Vision("simple", (width, height, depth))
+            simple_wired = area_id in wired
         if raw[:4] == b"isvi":
+            segments_wired = segments_wired or area_id in wired
             segments[raw[SEGMENT_BYTE] >> 4] = (width, height, depth)
-    if CENTER_SEGMENT not in segments:
-        return None
+    if CENTER_SEGMENT not in segments or (simple and (simple_wired or not segments_wired)):
+        return simple
     outer = next((s for part, s in sorted(segments.items()) if part != CENTER_SEGMENT),
                  NEW_SEGMENTED.outer)
     return Vision("segmented", segments[CENTER_SEGMENT], outer)

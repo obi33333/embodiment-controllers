@@ -36,6 +36,7 @@ from vision_areas import (
     NEW_SEGMENTED,
     Vision,
     fetch_geometry,
+    fetch_wired,
     find_vision,
     new_simple,
     register,
@@ -300,7 +301,8 @@ def open_sources(args: argparse.Namespace) -> List[Any]:
 
 def choose_visions(args: argparse.Namespace, cameras: int) -> List[Vision]:
     geometry = fetch_geometry(args.ip, args.port)
-    return [choose_vision(args.vision, args.size, find_vision(geometry, args.group + i),
+    wired = fetch_wired(args.ip, args.port)
+    return [choose_vision(args.vision, args.size, find_vision(geometry, args.group + i, wired),
                           args.center)
             for i in range(cameras)]
 
@@ -373,6 +375,7 @@ def run(args: argparse.Namespace, readers: List[NewestFrame]) -> int:
     sent = [0] * len(readers)
     total, last_report, last_health = 0, time.monotonic(), 0.0
     send_failed = False
+    unfinished = ""  # why a reconnect that failed was needed; tried again every second
     while True:
         started = time.monotonic()
         if started - last_health >= 1.0:
@@ -383,21 +386,27 @@ def run(args: argparse.Namespace, readers: List[NewestFrame]) -> int:
                 logger.debug("Health check failed: %s", exc)
                 decision = None
             if decision is not None and decision.is_attempt_now():
-                logger.info("FEAGI changed (%s). Reconnecting...", decision.reason)
+                unfinished = str(decision.reason)
+                logger.info("FEAGI changed (%s). Reconnecting...", unfinished)
+            if unfinished:
                 try:
                     wanted = choose_visions(args, len(readers))
                     if wanted != visions:  # another brain, with other vision areas
+                        # A reconnect would announce the old areas again. Start over instead.
+                        brain.disconnect()
+                        brain._cache = None
+                        visions = []
+                        brain = connect(args, wanted)
                         visions = wanted
-                        brain.drop_cached_vision_units()
-                        register_all(brain, args, visions)
                         announce(readers, visions)
-                    brain.reconnect(reason=decision.reason)
+                    else:
+                        brain.reconnect(reason=unfinished)
                     monitor.record_attempt_succeeded()
-                    send_failed = False
+                    send_failed, unfinished = False, ""
                     logger.info("Reconnected.")
                 except Exception as exc:  # noqa: BLE001
                     monitor.record_attempt_failed()
-                    logger.warning("Could not reconnect yet: %s", exc)
+                    logger.warning("Could not reconnect yet, trying again: %s", exc)
         fresh = False
         for i, (reader, vision) in enumerate(zip(readers, visions)):
             count, frame = reader.get()
