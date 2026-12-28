@@ -33,6 +33,7 @@ from feagi_connection import (
     LOCAL_AUTH_TOKEN_B64,
     FeagiNotFound,
     fetch_zmq_ports,
+    free_camera_group,
     make_agent_id,
     pick,
 )
@@ -4406,6 +4407,12 @@ def main():
         model,
         name_translator,
     )
+    if vision_units and args.vision != "none":
+        first = free_camera_group(args.ip, args.port, args.agent_id, len(vision_units))
+        vision_units = [(*unit[:5], unit[5] + first) for unit in vision_units]
+        selected_vision_cameras = [
+            (name, index, group + first) for name, index, group in selected_vision_cameras
+        ]
     vision_layouts = _choose_vision_layouts(args, vision_units, name_translator.mapping_path)
     if args.vision == "none":
         vision_units, selected_vision_cameras = [], []

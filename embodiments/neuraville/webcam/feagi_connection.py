@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import struct
 import urllib.error
 import urllib.request
 from typing import Dict, Optional
+
+logger = logging.getLogger("feagi_connection")
 
 # FEAGI's local setup accepts an all-zero 32-byte token (DummyAuth).
 LOCAL_AUTH_TOKEN_B64 = base64.b64encode(bytes(32)).decode("ascii")
@@ -51,6 +54,45 @@ def make_agent_id(name: str, manufacturer: str = "feagi",
     raw = struct.pack("<I", instance) + field(manufacturer) + field(name)
     raw += struct.pack("<I", version)
     return base64.b64encode(raw).decode("ascii")
+
+
+def free_camera_group(host: str, api_port: int, agent_id: str, cameras: int = 1) -> int:
+    """First number for ``cameras`` cameras in a row that no other device has.
+
+    Two devices on one vision area mix their pictures. A device with the name in ``agent_id``
+    is this one before a restart, which gets its old number back.
+    """
+    def get(path: str):
+        with urllib.request.urlopen(f"http://{host}:{api_port}/v1/{path}", timeout=5.0) as reply:
+            return json.load(reply)
+
+    me = base64.b64decode(agent_id)[24:44].rstrip(b"\x00").decode("ascii", "ignore")
+    taken: Dict[int, str] = {}
+    try:
+        names = {agent: about.get("agent_name", "")
+                 for agent, about in get("agent/capabilities/all").items()}
+        for device in get("agent/registration_diff")["agents"]:
+            name = names.get(device["agent_id"], "")
+            # FEAGI drops everything from a device that has one area of another size.
+            refused = any(area["live_dimensions"] != area["declared_dimensions"]
+                          for area in device["areas"])
+            if name == me or refused:
+                continue
+            for area in device["areas"]:
+                raw = base64.b64decode(area["cortical_id"])
+                if raw[:4] in (b"iimg", b"isvi"):
+                    taken[raw[6]] = name or "another device"
+    except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        logger.debug("FEAGI did not say which vision areas are in use: %s", exc)
+    first = next((start for start in range(257 - cameras)
+                  if not any(start + i in taken for i in range(cameras))), 0)
+    if first:
+        logger.warning("Vision number %s belongs to %s, so this camera uses number %d. Connect that "
+                       "one to what should see it. (FEAGI keeps a device that crashed on its list for "
+                       "a while. Restart FEAGI if that is what happened.)",
+                       " and ".join(str(group) for group in sorted(taken)),
+                       " and ".join(sorted(set(taken.values()))), first)
+    return first
 
 
 def pick(given: Optional[int], found: int) -> int:

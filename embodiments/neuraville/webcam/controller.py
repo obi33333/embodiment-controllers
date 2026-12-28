@@ -29,6 +29,7 @@ from feagi_connection import (
     LOCAL_AUTH_TOKEN_B64,
     FeagiNotFound,
     fetch_zmq_ports,
+    free_camera_group,
     make_agent_id,
     pick,
 )
@@ -260,8 +261,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--preview", action="store_true", help="Show what the brain gets")
     p.add_argument("--ip", default="127.0.0.1", help="FEAGI address (default: this computer)")
     p.add_argument("--port", type=int, default=8000, help="FEAGI API port (default: 8000)")
-    p.add_argument("--group", type=int, default=0,
-                   help="Vision unit of the first camera (default: 0)")
+    p.add_argument("--group", type=int,
+                   help="Vision unit of the first camera (default: the first one that no other "
+                        "device sends pictures to)")
     p.add_argument("--feagi-zmq-registration-port", type=int)
     p.add_argument("--feagi-zmq-sensory-port", type=int)
     p.add_argument("--feagi-zmq-motor-port", type=int)
@@ -276,7 +278,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         p.error("--size is only for simple vision")
     if not 0.1 <= args.center <= 1.0:
         p.error("--center must be from 0.1 to 1")
-    if not 0 <= args.group <= 255:
+    if args.group is not None and not 0 <= args.group <= 255:
         p.error("--group must be from 0 to 255")
     return args
 
@@ -368,6 +370,8 @@ def wait_for_first_frames(readers: List[NewestFrame]) -> None:
 
 def run(args: argparse.Namespace, readers: List[NewestFrame]) -> int:
     wait_for_first_frames(readers)
+    if args.group is None:
+        args.group = free_camera_group(args.ip, args.port, make_agent_id("webcam"), len(readers))
     visions = choose_visions(args, len(readers))
     brain = connect(args, visions)
     announce(readers, visions)

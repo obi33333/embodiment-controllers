@@ -121,3 +121,34 @@ def test_agent_id_is_48_bytes_whatever_the_name():
 def test_no_feagi_gives_a_clear_message(capsys, caplog):
     assert controller.main(["--port", "1", "--device", "99"]) == 1
     assert "Start FEAGI first" in caplog.text
+
+
+@pytest.mark.parametrize("name, live, cameras, expected", [
+    ("mujoco_rover", (64, 64, 3), 1, 1),   # another device has the first one
+    ("mujoco_rover", (64, 64, 3), 2, 1),
+    ("webcam", (64, 64, 3), 1, 0),         # this one, before a restart
+    ("mujoco_rover", (32, 32, 3), 1, 0),   # FEAGI refused that device
+])
+def test_two_devices_do_not_share_a_vision_area(monkeypatch, name, live, cameras, expected):
+    import base64
+    import io
+    import json
+
+    import feagi_connection
+
+    area_id = base64.b64encode(b"iimg\x00\x00\x00\x00").decode()
+    answers = {
+        "capabilities/all": {"a": {"agent_name": name}, "b": {"agent_name": "brain-visualizer"}},
+        "registration_diff": {"agents": [{"agent_id": "a", "areas": [
+            {"cortical_id": area_id, "live_dimensions": live, "declared_dimensions": (64, 64, 3)}]}]},
+    }
+    monkeypatch.setattr(feagi_connection.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(
+        json.dumps(next(a for part, a in answers.items() if url.endswith(part))).encode()))
+    own = feagi_connection.make_agent_id("webcam")
+    assert feagi_connection.free_camera_group("host", 1, own, cameras) == expected
+
+
+def test_a_feagi_without_that_list_gets_the_first_number():
+    import feagi_connection
+
+    assert feagi_connection.free_camera_group("127.0.0.1", 9, feagi_connection.make_agent_id("webcam")) == 0

@@ -36,6 +36,7 @@ The controller finds FEAGI's ports itself. For another computer or port, add `--
 |---|---|
 | Has no vision | Gets one **simple vision** area, 64x64 in colour. `--size` changes that |
 | Has simple or segmented vision | The areas it has are used, at their own size |
+| Has another device with a camera, such as a robot | The next vision number is used, and the connector says which. `--group` picks one yourself |
 
 `--vision segmented` adds the nine areas of segmented vision instead. `--center` sets how much of
 the picture the middle one shows.
